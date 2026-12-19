@@ -80,6 +80,7 @@ cd ~/fluorite
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+
 ```
 
 Both `fluorite ...` and `python -m fluorite ...` work after installation.
