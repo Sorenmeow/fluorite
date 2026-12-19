@@ -65,7 +65,7 @@ the stack.
 
 ## Install
 
-Get the source:
+From this repository:
 
 ```bash
 git clone https://github.com/Eggblocked/fluorite.git ~/fluorite
