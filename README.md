@@ -26,7 +26,7 @@ an explicit proxy (handy for Wine, Vinegar or Sober).
    Windows the CA is also added to the current user's Root store with
    `certutil`.
 
-The dynamic-reload flag `DFIntSecondsBetweenDynamicVariableReloading` is forced
+The dynamic-reload flag `DFIntSimTimestepMultiplierDebounceCount` is forced
 to `1` while `auto_dynamic_reload` is enabled (default), so the client picks up
 changes quickly. A pin on that exact flag is rejected while auto reload is on.
 
@@ -68,7 +68,14 @@ the stack.
 From this repository:
 
 ```bash
-python -m venv .venv
+# Install
+
+From this repository:
+
+```bash
+git clone <repository-url>
+cd fluorite
+python3 -m venv .venv
 # Windows: .venv\Scripts\activate
 # Linux:   . .venv/bin/activate
 pip install -e .            # or: pip install -e ".[dev]"
