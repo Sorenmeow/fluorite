@@ -84,6 +84,11 @@ class LogBus:
             cursor = self._seq
         return entries, cursor
 
+    def clear(self) -> None:
+        with self._lock:
+            self._entries = []
+            self._seq = 0
+
     def tail(self, count: int = 200) -> list[dict[str, Any]]:
         with self._lock:
             return list(self._entries[-max(1, count) :])

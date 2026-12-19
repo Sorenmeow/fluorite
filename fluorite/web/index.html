@@ -48,7 +48,9 @@
       <select id="flag-channel" class="input"></select>
       <span class="spacer"></span>
       <span class="muted small" id="flag-count"></span>
-      <button class="btn" id="btn-clear-pins" type="button" title="Remove all pinned flags">Clear pins</button>
+      <span class="muted small" id="stack-stats"></span>
+      <button class="btn" id="btn-new-pin" type="button" title="Pin a flag that is not currently in the baseline or any layer">New pin</button>
+      <button class="btn" id="btn-clear-pins" type="button" title="Remove all pinned flags and removals">Clear pins</button>
     </div>
     <div class="split">
       <div class="table-wrap">
@@ -65,7 +67,15 @@
         </div>
       </div>
       <aside class="editor" id="editor">
-        <div class="editor-empty muted small">Select a flag to edit it.</div>
+        <div class="editor-empty muted small" id="editor-empty">
+          Select a flag to edit it.
+          <div class="new-pin" id="new-pin">
+            <label for="new-pin-name">Create a new pin</label>
+            <input id="new-pin-name" class="input" type="text" placeholder="FFlagExample" maxlength="256" spellcheck="false" autocomplete="off">
+            <label class="check small" style="margin-left:8px"><input type="checkbox" id="new-pin-value"> start from the selected flag's value</label>
+            <button class="btn primary small" id="btn-create-pin" type="button">Create pin</button>
+          </div>
+        </div>
       </aside>
     </div>
   </section>
@@ -113,10 +123,26 @@
       <span class="spacer"></span>
       <span class="muted small" id="net-upstream"></span>
     </div>
-    <div id="selftest-result" class="result-list hidden"></div>
-    <div class="section-head">
+    <div class="section-head" style="margin-top:18px">
+      <h2>Configuration</h2>
+    </div>
+    <div class="config-grid" id="net-config"></div>
+    <div class="section-head" style="margin-top:22px">
+      <h2>Stack import / export</h2>
+      <span class="muted small">Export saves your pins, removals and layers to a JSON file. Import merges or replaces the current stack.</span>
+    </div>
+    <div class="stack-card">
+      <button class="btn primary" id="btn-export" type="button">Export stack to JSON</button>
+      <label class="check small" style="margin-left:12px"><input type="checkbox" id="import-merge" checked> merge with current stack (otherwise replace)</label>
+      <div class="spacer"></div>
+      <input type="file" id="import-file" accept=".json">
+      <button class="btn" id="btn-import" type="button">Import stack</button>
+    </div>
+    <div class="section-head" style="margin-top:22px">
       <h2>Traffic log</h2>
       <label class="check small"><input type="checkbox" id="log-follow" checked> follow</label>
+      <select id="log-level" class="input small"><option value="">all levels</option><option value="info">info</option><option value="warn">warn</option><option value="error">error</option></select>
+      <button class="btn small" id="btn-log-clear" type="button">Clear log</button>
     </div>
     <pre class="log" id="log"></pre>
   </section>

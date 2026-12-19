@@ -311,6 +311,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/doctor":
             self._json(200, service.doctor())
             return
+        if path == "/api/config":
+            self._json(200, service.config.to_dict())
+            return
         self._error(404, "unknown endpoint")
 
     # ------------------------------------------------------------------ writes
@@ -343,6 +346,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/flags/clear" and method == "POST":
             service.store.clear_pins()
+            self._json(200, {"ok": True})
+            return
+        if path == "/api/logs/clear" and method == "POST":
+            service.log.clear()
             self._json(200, {"ok": True})
             return
 

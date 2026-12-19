@@ -245,20 +245,29 @@ and retry logic, TLS interception end-to-end (including keep-alive, HEAD,
 `Expect: 100-continue`, chunked bodies, CONNECT tunnels and 502 handling), the
 service lifecycle/doctor/selftest and the dashboard API.
 
-## How it compares
+## Related tools
 
-| | Fluorite | Diversion | Roblox Fastflag Manager (FFM) |
-| --- | --- | --- | --- |
-| Mechanism | local TLS relay for settings endpoints | local proxy with a fixed snapshot/config | memory offsets / injection |
-| Needs updates when Roblox patches offsets | no | no | yes |
-| Settings baseline | fetched live and merged per request | static snapshot shipped with the tool | not applicable |
-| Organization | layered stack: pins > ordered layers > removals | presets with overrides | override list |
-| Privileges (hosts mode) | admin/root, or proxy mode without | admin for hosts/cert install | admin/memory write |
-| UI | small dependency-free dashboard | web UI | desktop GUI |
+Fluorite is one of several community tools that change Roblox FastFlags without
+modifying the Roblox process. It shares the general idea with tools such as
+Diversion and Roblox Fastflag Manager (FFM), but it is an independent
+implementation with its own code, certificate handling, layered stack model and
+interface. This section describes how they differ by design, not by ranking.
 
-It shares the general proxy-interception idea with Diversion and other
-community tools, but is an independent implementation with its own code,
-certificate handling, stack model and interface.
+- **Fluorite** — a local TLS relay for the `clientsettings` endpoints. The
+  baseline is fetched live from Roblox and merged with your stack on every
+  request, so it does not ship a static snapshot and does not need updating
+  when Roblox rotates settings. Changes are organized as a layered stack:
+  enabled layers in list order, then single-flag pins, then removals. It runs
+  in hosts mode (port 443 + hosts file, needs elevation) or proxy mode (no
+  privileges).
+- **Diversion** — a local proxy that applies flags from a fixed snapshot or
+  config file rather than fetching a live baseline from Roblox.
+- **Roblox Fastflag Manager (FFM)** — a desktop GUI that edits flags through
+  memory offsets / injection into the Roblox process, which can break when
+  Roblox patches offsets and requires re-injection after updates.
+
+None of these write a DLL or modify Roblox's memory in the way a classic
+injector does; Fluorite specifically never touches the Roblox process.
 
 ## Notes
 
