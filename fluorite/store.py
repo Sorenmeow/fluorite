@@ -785,7 +785,11 @@ class FlagStore:
             raise FlagError("import payload must be a JSON object")
         raw_pins = data.get("pins", data.get("overrides", data.get("applicationSettings")))
         if raw_pins is None:
-            raw_pins = {}
+            # No fluorite wrapper keys found: treat the top-level object as a
+            # flat flag map, e.g. {"FFlagExample": "True", "FIntExample": "42"}.
+            # Skip known metadata keys.
+            meta_keys = {"format", "version", "exported_at", "deleted", "layers", "presets"}
+            raw_pins = {k: v for k, v in data.items() if k not in meta_keys}
         if not isinstance(raw_pins, dict):
             raise FlagError("import payload has no pins/overrides object")
         pins: dict[str, Pin] = {}

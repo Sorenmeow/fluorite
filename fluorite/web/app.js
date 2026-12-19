@@ -197,7 +197,7 @@ function applyTheme() {
 function loadTheme() {
   try {
     const saved = localStorage.getItem('fluorite-theme');
-    if (saved && ['light', 'dark', 'fluorite'].includes(saved)) {
+    if (saved && ['light', 'dark', 'fluorite', 'fluorite-dark'].includes(saved)) {
       state.theme = saved;
     }
   } catch (err) {

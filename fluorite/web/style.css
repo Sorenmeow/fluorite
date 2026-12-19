@@ -71,6 +71,30 @@
   --removed-border: #f0b8b8;
 }
 
+/* --- fluoride dark theme (deep crystal, neon purple) --- */
+[data-theme="fluorite-dark"] {
+  --paper: #0f0a1a;
+  --panel: #1a112e;
+  --ink: #d8b4fe;
+  --muted: #a78bfa;
+  --line: #3f1e6a;
+  --line-strong: #5b21b6;
+  --accent: #c084fc;
+  --accent-dark: #a855f7;
+  --pin: #f472b6;
+  --layer: #818cf8;
+  --ok: #4ade80;
+  --bad: #f87171;
+  --warn: #fbbf24;
+  --hover: #2a1942;
+  --panel-alt: #241542;
+  --highlight: #3b126b;
+  --ink-soft: #e9d5ff;
+  --pin-border: #c026d3;
+  --layer-border: #6366f1;
+  --removed-border: #f43f5e;
+}
+
 * { box-sizing: border-box; }
 
 html, body {
