@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fluorite</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 20 8.5 17 21H7L4 8.5Z' fill='%230e6f7c'/%3E%3Cpath d='M12 2v19M4 8.5h16' fill='none' stroke='%23f7f6f2' stroke-width='1.2'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <path d="M12 2 20 8.5 17 21H7L4 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M12 2v19M4 8.5h16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
+    </svg>
+    <span class="word">fluorite</span>
+    <span class="ver" id="version"></span>
+  </div>
+  <div class="top-right">
+    <span class="dot" id="status-dot"></span>
+    <span class="status-text" id="status-text">connecting</span>
+    <button class="btn primary" id="btn-start" type="button">Start</button>
+    <button class="btn" id="btn-stop" type="button">Stop</button>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-tab="flags" type="button">Flags</button>
+  <button class="tab" data-tab="layers" type="button">Layers</button>
+  <button class="tab" data-tab="network" type="button">Network</button>
+  <button class="tab" data-tab="doctor" type="button">Doctor</button>
+</nav>
+
+<main>
+  <!-- Flags -->
+  <section class="panel active" id="tab-flags">
+    <div class="toolbar">
+      <input id="flag-search" class="input search" type="search" placeholder="search flags or values" autocomplete="off" spellcheck="false">
+      <select id="flag-filter" class="input">
+        <option value="all">all flags</option>
+        <option value="modified">changed</option>
+        <option value="pinned">pinned</option>
+        <option value="layered">from layers</option>
+        <option value="disabled">disabled pins</option>
+        <option value="deleted">removed</option>
+      </select>
+      <select id="flag-channel" class="input"></select>
+      <span class="spacer"></span>
+      <span class="muted small" id="flag-count"></span>
+      <button class="btn" id="btn-clear-pins" type="button" title="Remove all pinned flags">Clear pins</button>
+    </div>
+    <div class="split">
+      <div class="table-wrap">
+        <table class="flags">
+          <thead>
+            <tr><th>Flag</th><th>Value</th><th>Source</th></tr>
+          </thead>
+          <tbody id="flag-rows"></tbody>
+        </table>
+        <div class="pager">
+          <button class="btn small" id="page-prev" type="button">Prev</button>
+          <span class="muted small" id="page-label"></span>
+          <button class="btn small" id="page-next" type="button">Next</button>
+        </div>
+      </div>
+      <aside class="editor" id="editor">
+        <div class="editor-empty muted small">Select a flag to edit it.</div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Layers -->
+  <section class="panel" id="tab-layers">
+    <div class="note">
+      Layers are bundles of flags that apply in order from top to bottom — later layers win.
+      Pins from the Flags tab always override layers. From the bottom of the list upward, each layer overrides the one above it.
+      Everything is served live, so changes reach Roblox on its next settings refresh.
+    </div>
+    <div class="layers-layout">
+      <div>
+        <div class="section-head">
+          <h2>Stack</h2>
+          <span class="muted small">top = applied first, bottom = highest layer priority</span>
+        </div>
+        <div id="layer-list" class="layer-list"></div>
+        <div class="section-head" style="margin-top:22px">
+          <h2>New layer</h2>
+        </div>
+        <form id="layer-create" class="layer-form">
+          <div class="row">
+            <input class="input" id="new-layer-name" placeholder="name, e.g. fps" maxlength="80" required>
+            <input class="input grow" id="new-layer-desc" placeholder="description (optional)" maxlength="500">
+          </div>
+          <textarea class="input mono" id="new-layer-text" rows="5" spellcheck="false" placeholder="FFlagSomething = True&#10;DFIntSomeNumber = 240&#10;# lines starting with # are ignored"></textarea>
+          <div class="row">
+            <label class="check small"><input type="checkbox" id="new-layer-from-pins"> copy my current pins into this layer</label>
+            <span class="spacer"></span>
+            <button class="btn primary" type="submit">Create layer</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Network -->
+  <section class="panel" id="tab-network">
+    <div class="stats" id="net-stats"></div>
+    <div class="toolbar" style="margin-top:14px">
+      <button class="btn" id="btn-refresh" type="button">Refresh baseline</button>
+      <button class="btn" id="btn-trust" type="button">Patch Roblox trust</button>
+      <button class="btn" id="btn-selftest" type="button">Run self-test</button>
+      <span class="spacer"></span>
+      <span class="muted small" id="net-upstream"></span>
+    </div>
+    <div id="selftest-result" class="result-list hidden"></div>
+    <div class="section-head">
+      <h2>Traffic log</h2>
+      <label class="check small"><input type="checkbox" id="log-follow" checked> follow</label>
+    </div>
+    <pre class="log" id="log"></pre>
+  </section>
+
+  <!-- Doctor -->
+  <section class="panel" id="tab-doctor">
+    <div class="toolbar">
+      <button class="btn primary" id="btn-doctor" type="button">Run checks</button>
+      <span class="spacer"></span>
+      <span class="muted small" id="doctor-summary"></span>
+    </div>
+    <div id="doctor-results" class="result-list"></div>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
