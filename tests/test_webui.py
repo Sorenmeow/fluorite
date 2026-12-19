@@ -133,6 +133,34 @@ def test_status_and_logs_endpoints(web):
     assert status == 400
 
 
+def test_config_endpoint(web):
+    _, _, port = web
+    status, data, _ = call(port, "GET", "/api/config")
+    assert status == 200
+    assert data["mode"] == "proxy"
+    # the test fixture overrides these to 0
+    assert data["web_port"] == 0
+    assert data["proxy_port"] == 0
+    assert data["listen_port"] == 443
+    assert data["auto_dynamic_reload"] is True
+    assert isinstance(data["intercept_hosts"], list)
+    assert "effective_port" not in data  # config.to_dict() does not include computed properties
+
+
+def test_logs_clear_endpoint(web):
+    _, service, port = web
+    service.log.info("a log entry to clear")
+    status, data, _ = call(port, "GET", "/api/logs?since=0")
+    assert status == 200 and len(data["entries"]) >= 1
+    cursor = data["cursor"]
+
+    status, data, _ = call(port, "POST", "/api/logs/clear", {})
+    assert status == 200 and data["ok"] is True
+
+    status, data, _ = call(port, "GET", f"/api/logs?since={cursor}")
+    assert status == 200 and data["entries"] == []
+
+
 def test_flags_api_crud_and_pins(web):
     _, service, port = web
     status, data, _ = call(port, "GET", "/api/flags?query=example&per_page=10")

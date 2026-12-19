@@ -309,7 +309,70 @@ td.f-value.empty { color: var(--muted); font-style: italic; }
 .toast.show { opacity: 0.96; }
 .toast.err { background: #6e2318; }
 
+/* copy button on flag values */
+.btn.copy {
+  padding: 1px 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  opacity: 0.6;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.btn.copy:hover { opacity: 1; background: var(--hover); }
+.v-text { margin-right: 6px; }
+
+/* stack stats bar */
+.stack-stats { gap: 14px; display: inline-flex; }
+
+/* configuration grid */
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.config-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 8px 10px;
+}
+.config-card .k {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
+}
+.config-card .v {
+  font-family: var(--mono); font-size: 13px; margin-top: 2px; word-break: break-all; color: #33322e;
+}
+
+/* import / export card */
+.stack-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 10px 12px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+/* new pin form in editor */
+.new-pin { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.new-pin label { font-size: 11.5px; color: var(--muted); margin: 0; white-space: nowrap; }
+.new-pin .input { width: 200px; max-width: 40vw; }
+
+/* layers edit body rows */
+.layer-body .row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.layer-body .row label { width: 110px; flex: none; }
+
 @media (max-width: 880px) {
+  .split { flex-direction: column; }
+  .editor { width: 100%; position: static; }
+  .input.search { width: 100%; max-width: none; }
+  .top { flex-wrap: wrap; }
+  .stack-card { flex-direction: column; align-items: stretch; }
+  .stack-card .spacer { display: none; }
+  .new-pin { flex-direction: column; align-items: stretch; }
+  .new-pin .input { width: 100%; max-width: none; }
+}
   .split { flex-direction: column; }
   .editor { width: 100%; position: static; }
   .input.search { width: 100%; max-width: none; }

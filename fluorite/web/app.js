@@ -16,6 +16,7 @@ const state = {
   layers: [],
   editingLayer: null,
   status: null,
+  config: null,
   logCursor: 0,
 };
 
@@ -76,14 +77,51 @@ function debounce(fn, ms) {
   };
 }
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Copied to clipboard');
+  } catch (err) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'absolute';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      toast('Copied to clipboard');
+    } catch (err2) {
+      toast('Could not copy value', true);
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- stack stats
+function renderStackStats() {
+  const store = state.status && state.status.store;
+  if (!store) return;
+  const parts = [
+    'pins: ' + (store.pins_enabled || 0) + '/' + store.pins + ' enabled',
+    'layers: ' + (store.layers_enabled || 0) + '/' + store.layers + ' enabled',
+    'removed: ' + (store.deleted || 0),
+  ];
+  $('#stack-stats').textContent = parts.join('  ·  ');
+}
+
 // ---------------------------------------------------------------- tabs
-function switchTab(name) {
+async function switchTab(name) {
   state.tab = name;
   $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
   if (name === 'flags') loadFlags();
   if (name === 'layers') loadLayers();
   if (name === 'network') {
+    await loadConfig();
+    renderConfig();
     updateNetwork();
     pollLogs();
   }
@@ -109,6 +147,43 @@ async function refreshStatus() {
     $('#status-dot').classList.add('err');
     $('#status-text').textContent = 'dashboard disconnected';
   }
+  renderStackStats();
+}
+
+// ---------------------------------------------------------------- config
+async function loadConfig() {
+  try {
+    state.config = await api('/api/config');
+  } catch (err) {
+    state.config = null;
+  }
+}
+
+function renderConfig() {
+  const c = state.config;
+  const el = $('#net-config');
+  if (!c) {
+    el.innerHTML = '<div class="muted small">Configuration unavailable.</div>';
+    return;
+  }
+  const rows = [
+    ['Mode', c.mode],
+    ['Proxy listen', (c.listen_host || '127.0.0.1') + ':' + (c.proxy_port || '\u2014')],
+    ['Hosts listen', (c.listen_host || '127.0.0.1') + ':' + (c.listen_port || '\u2014') + (c.listen_ipv6 ? ' (ipv4 + ipv6)' : ' (ipv4 only)')],
+    ['Web dashboard', (c.web_host || '127.0.0.1') + ':' + (c.web_port || '\u2014')],
+    ['Auto dynamic reload', c.auto_dynamic_reload ? 'on' : 'off'],
+    ['Dynamic reload flag', c.dynamic_reload_flag || '\u2014'],
+    ['Auto refresh baseline', c.auto_refresh_baseline ? 'on' : 'off'],
+    ['Baseline TTL', c.upstream_ttl_seconds + ' s'],
+    ['Max log entries', c.max_log_entries],
+    ['Repatch interval', c.repatch_interval_seconds + ' s'],
+    ['Keep-alive timeout', c.keep_alive_timeout + ' s'],
+    ['Intercept hosts', (c.intercept_hosts || []).join(', ')],
+    ['Administrator', c.admin ? 'yes' : 'no'],
+  ];
+  el.innerHTML = rows
+    .map((row) => '<div class="config-card"><div class="k">' + esc(row[0]) + '</div><div class="v">' + esc(row[1]) + '</div></div>')
+    .join('');
 }
 
 // ---------------------------------------------------------------- flags
@@ -145,7 +220,10 @@ function renderFlags(data) {
         return (
           '<tr data-name="' + esc(item.name) + '"' + (item.name === state.selected ? ' class="selected"' : '') + '>' +
           '<td class="f-name">' + esc(item.name) + '</td>' +
-          '<td class="f-value' + (empty ? ' empty' : '') + '" title="' + esc(item.value) + '">' + esc(shown) + '</td>' +
+          '<td class="f-value' + (empty ? ' empty' : '') + '" title="' + esc(item.value) + '">' +
+          '<span class="v-text">' + esc(shown) + '</span>' +
+          '<button class="btn copy" data-value="' + esc(item.value) + '" title="Copy value">⎘</button>' +
+          '</td>' +
           '<td>' + sourceTag(item) + '</td>' +
           '</tr>'
         );
@@ -208,7 +286,8 @@ function renderEditor() {
     '<h3>' + esc(d.name) + '</h3>' +
     '<div class="meta">baseline: ' + baseline + '<br>type: ' + esc(d.type) + ' \u00b7 value from: ' + esc(d.source) + '</div>' +
     '<label for="ed-value">Pinned value</label>' +
-    '<div class="value-row"><input id="ed-value" class="input" value="' + esc(inputValue) + '" spellcheck="false" autocomplete="off">' + boolButtons + '</div>' +
+    '<div class="value-row"><input id="ed-value" class="input" value="' + esc(inputValue) + '" spellcheck="false" autocomplete="off">' + boolButtons +
+    '<button class="btn copy" id="ed-copy" type="button" title="Copy value">⎘</button></div>' +
     '<div class="actions">' + actions + '</div>' +
     '<div class="hint">Pins override layers and the live baseline. Roblox picks the change up on its next settings fetch.</div>' +
     layers;
@@ -260,6 +339,10 @@ async function editorAction(action) {
       renderEditor();
       $$('#flag-rows tr[data-name]').forEach((tr) => tr.classList.remove('selected'));
       return;
+    } else if (action === 'copy') {
+      const input = $('#ed-value');
+      if (input) copyText(input.value);
+      return;
     }
     await openFlag(d.name);
     loadFlags();
@@ -297,9 +380,11 @@ function renderLayers() {
       const editing = state.editingLayer === layer.id;
       const editingBody = editing
         ? '<div class="layer-body">' +
+          '<div class="row"><label class="muted small">Name</label><span class="spacer"></span><input class="input grow" id="layer-name" value="' + esc(layer.name) + '" maxlength="80"></div>' +
+          '<div class="row"><label class="muted small">Description</label><span class="spacer"></span><input class="input grow" id="layer-desc" value="' + esc(layer.description || '') + '" maxlength="500"></div>' +
           '<textarea class="input mono" id="layer-text" spellcheck="false">' + esc(formatFlags(layer.flags)) + '</textarea>' +
           '<div class="row"><span class="muted small">NAME = VALUE per line, # for comments</span><span class="spacer"></span>' +
-          '<button class="btn primary small" data-act="save" type="button">Save flags</button></div></div>'
+          '<button class="btn primary small" data-act="save" type="button">Save layer</button></div></div>'
         : '';
       return (
         '<div class="layer' + (layer.enabled ? '' : ' off') + '" data-id="' + esc(layer.id) + '">' +
@@ -311,6 +396,8 @@ function renderLayers() {
         '<span class="layer-actions">' +
         '<button class="btn small" data-act="up" type="button"' + (index === 0 ? ' disabled' : '') + '>Up</button>' +
         '<button class="btn small" data-act="down" type="button"' + (index === state.layers.length - 1 ? ' disabled' : '') + '>Down</button>' +
+        '<button class="btn small" data-act="top" type="button"' + (index === state.layers.length - 1 ? ' disabled' : '') + '>Top</button>' +
+        '<button class="btn small" data-act="bottom" type="button"' + (index === 0 ? ' disabled' : '') + '>Bottom</button>' +
         '<button class="btn small" data-act="edit" type="button">' + (editing ? 'Close' : 'Edit') + '</button>' +
         '<button class="btn small danger" data-act="delete" type="button">Delete</button>' +
         '</span></div>' + editingBody + '</div>'
@@ -323,7 +410,7 @@ async function layerAction(layerEl, act) {
   const id = layerEl.dataset.id;
   const base = '/api/layers/' + encodeURIComponent(id);
   try {
-    if (act === 'up' || act === 'down') {
+    if (act === 'up' || act === 'down' || act === 'top' || act === 'bottom') {
       await api(base + '/move', { method: 'POST', body: { direction: act } });
       await loadLayers();
     } else if (act === 'edit') {
@@ -338,7 +425,10 @@ async function layerAction(layerEl, act) {
       await loadLayers();
     } else if (act === 'save') {
       const text = $('#layer-text', layerEl).value;
-      await api(base, { method: 'PUT', body: { text } });
+      const name = $('#layer-name', layerEl).value.trim();
+      const description = $('#layer-desc', layerEl).value.trim();
+      if (!name) { toast('Layer name is required', true); return; }
+      await api(base, { method: 'PUT', body: { name, description, text } });
       toast('Layer saved');
       await loadLayers();
     }
@@ -375,7 +465,9 @@ async function pollLogs() {
   try {
     const data = await api('/api/logs?since=' + state.logCursor);
     if (data.cursor >= state.logCursor) state.logCursor = data.cursor;
-    if (data.entries.length) appendLogs(data.entries);
+    const level = $('#log-level').value;
+    const entries = level ? data.entries.filter((e) => e.level === level) : data.entries;
+    if (entries.length) appendLogs(entries);
   } catch (err) {
     // dashboard connection errors are shown in the header
   }
@@ -507,7 +599,34 @@ function bindEvents() {
     }
   });
 
+  $('#btn-new-pin').addEventListener('click', async () => {
+    const input = $('#new-pin-name');
+    const name = input.value.trim();
+    if (!name) { toast('Enter a flag name', true); input.focus(); return; }
+    let value = '';
+    if ($('#new-pin-value').checked && state.detail && state.detail.in_baseline) {
+      value = state.detail.baseline === null ? '' : String(state.detail.baseline);
+    }
+    try {
+      await api('/api/flags/' + encodeURIComponent(name), { method: 'PUT', body: { value, enabled: true } });
+      toast('Pin created: ' + name);
+      input.value = '';
+      state.selected = null;
+      state.detail = null;
+      renderEditor();
+      await loadFlags();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
   $('#flag-rows').addEventListener('click', (ev) => {
+    const copy = ev.target.closest('.btn.copy');
+    if (copy) {
+      ev.stopPropagation();
+      copyText(copy.dataset.value || '');
+      return;
+    }
     const row = ev.target.closest('tr[data-name]');
     if (row) openFlag(row.dataset.name);
   });
@@ -521,6 +640,7 @@ function bindEvents() {
       'ed-unpin': 'unpin',
       'ed-delete': 'delete',
       'ed-restore': 'restore',
+      'ed-copy': 'copy',
       'ed-true': 'true',
       'ed-false': 'false',
       'ed-close': 'close',
@@ -616,6 +736,58 @@ function bindEvents() {
     }
   });
   $('#btn-doctor').addEventListener('click', runDoctor);
+
+  $('#btn-export').addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/export', { headers: { 'X-Fluorite': '1' } });
+      if (!res.ok) throw new Error('export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'fluorite-stack.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast('Stack exported');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $('#btn-import').addEventListener('click', async () => {
+    const file = $('#import-file').files[0];
+    if (!file) { toast('Choose a JSON file first', true); return; }
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      const merge = $('#import-merge').checked;
+      const result = await api('/api/import', { method: 'POST', body: { data, merge } });
+      toast('Imported: ' + result.imported_pins + ' pins, ' + result.imported_layers + ' layers, ' + result.imported_deleted + ' removals');
+      $('#import-file').value = '';
+      state.detail = null;
+      state.selected = null;
+      renderEditor();
+      await loadFlags();
+      await loadLayers();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+
+  $('#btn-log-clear').addEventListener('click', async () => {
+    try {
+      await api('/api/logs/clear', { method: 'POST', body: {} });
+      state.logCursor = 0;
+      $('#log').innerHTML = '';
+      toast('Log cleared');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+  $('#log-level').addEventListener('change', pollLogs);
+  $('#log-follow').addEventListener('change', pollLogs);
 }
 
 async function init() {
