@@ -131,6 +131,9 @@ class FluoriteService:
         self.trust_results: list[dict] = []
         self.web_url = ""
         self._roblox_cache: tuple[float, object] | None = None
+        self._events: list[dict] = []
+        self._event_seq = 0
+        self._max_events = 500
         self._instance_lock = InstanceLock(data_dir() / "fluorite.lock")
         self._lock_taken = False
         if take_lock:
@@ -142,6 +145,24 @@ class FluoriteService:
             self._lock_taken = True
             if self.hosts.recover():
                 self.log.warn("Hosts redirect was left behind by a previous run; cleaned up")
+
+    def _emit_event(self, event_type: str, data: dict | None = None) -> None:
+        with self._lock:
+            self._event_seq += 1
+            entry = {
+                "i": self._event_seq,
+                "t": time.time(),
+                "type": event_type,
+                "data": data or {},
+            }
+            self._events.append(entry)
+            if len(self._events) > self._max_events:
+                self._events = self._events[-self._max_events:]
+
+    def events_since(self, cursor: int) -> tuple[list[dict], int]:
+        with self._lock:
+            entries = [e for e in self._events if e["i"] > int(cursor)]
+            return entries, self._event_seq
 
     def close(self) -> None:
         try:
