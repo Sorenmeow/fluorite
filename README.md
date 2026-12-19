@@ -70,10 +70,8 @@ From this repository:
 ```bash
 # Install
 
-From this repository:
-
 ```bash
-git clone <repository-url>
+git clone https://github.com/Eggblocked/fluorite.git
 cd fluorite
 python3 -m venv .venv
 # Windows: .venv\Scripts\activate
