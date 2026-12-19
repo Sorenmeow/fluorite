@@ -65,9 +65,17 @@ the stack.
 
 ## Install
 
+Windows (PowerShell)
+```
+git clone https://github.com/Eggblocked/fluorite.git ~/fluorite
+cd ~/fluorite
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e .
+```
 Linux / macOS
 ```
-git clone <repository-url> ~/fluorite
+git clone https://github.com/Eggblocked/fluorite.git ~/fluorite
 cd ~/fluorite
 python3 -m venv .venv
 source .venv/bin/activate
