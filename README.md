@@ -65,18 +65,13 @@ the stack.
 
 ## Install
 
-From this repository:
-
-```bash
-# Install
-
-```bash
-git clone https://github.com/Eggblocked/fluorite.git
-cd fluorite
+Linux / macOS
+```
+git clone <repository-url> ~/fluorite
+cd ~/fluorite
 python3 -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux:   . .venv/bin/activate
-pip install -e .            # or: pip install -e ".[dev]"
+source .venv/bin/activate
+pip install -e .
 ```
 
 Both `fluorite ...` and `python -m fluorite ...` work after installation.
