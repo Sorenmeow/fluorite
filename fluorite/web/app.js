@@ -17,6 +17,7 @@ const state = {
   editingLayer: null,
   status: null,
   config: null,
+  theme: 'light',
   logCursor: 0,
 };
 
@@ -184,6 +185,25 @@ function renderConfig() {
   el.innerHTML = rows
     .map((row) => '<div class="config-card"><div class="k">' + esc(row[0]) + '</div><div class="v">' + esc(row[1]) + '</div></div>')
     .join('');
+}
+
+// ---------------------------------------------------------------- theme
+function applyTheme() {
+  document.documentElement.dataset.theme = state.theme;
+  const select = $('#theme-select');
+  if (select) select.value = state.theme;
+}
+
+function loadTheme() {
+  try {
+    const saved = localStorage.getItem('fluorite-theme');
+    if (saved && ['light', 'dark', 'fluorite'].includes(saved)) {
+      state.theme = saved;
+    }
+  } catch (err) {
+    // localStorage unavailable; keep default
+  }
+  applyTheme();
 }
 
 // ---------------------------------------------------------------- flags
@@ -788,9 +808,19 @@ function bindEvents() {
   });
   $('#log-level').addEventListener('change', pollLogs);
   $('#log-follow').addEventListener('change', pollLogs);
+  $('#theme-select').addEventListener('change', () => {
+    state.theme = $('#theme-select').value;
+    try {
+      localStorage.setItem('fluorite-theme', state.theme);
+    } catch (err) {
+      // localStorage unavailable
+    }
+    applyTheme();
+  });
 }
 
 async function init() {
+  loadTheme();
   bindEvents();
   await refreshStatus();
   await loadFlags();

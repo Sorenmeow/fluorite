@@ -65,14 +65,23 @@ the stack.
 
 ## Install
 
-From this repository:
+Get the source:
 
 ```bash
-python -m venv .venv
+git clone <repository-url>
+cd fluorite
+```
+
+Then create a virtual environment and install:
+
+```bash
+python3 -m venv .venv
 # Windows: .venv\Scripts\activate
-# Linux:   . .venv/bin/activate
+# Linux/macOS: source .venv/bin/activate   (fish: . .venv/bin/activate.fish)
 pip install -e .            # or: pip install -e ".[dev]"
 ```
+
+Both `fluorite ...` and `python -m fluorite ...` work after installation.
 
 Both `fluorite ...` and `python -m fluorite ...` work after installation.
 
