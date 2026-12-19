@@ -65,23 +65,43 @@ the stack.
 
 ## Install
 
-Windows (PowerShell)
-```
+Get the source:
+
+```bash
 git clone https://github.com/Eggblocked/fluorite.git ~/fluorite
 cd ~/fluorite
+```
+
+Create a virtual environment and install:
+
+**Windows (PowerShell)**
+
+```powershell
 python -m venv .venv
 .venv\Scripts\activate
 pip install -e .
 ```
-Linux / macOS
-```
-git clone https://github.com/Eggblocked/fluorite.git ~/fluorite
-cd ~/fluorite
+
+**Linux / macOS**
+
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
-
 ```
+
+Both `fluorite ...` and `python -m fluorite ...` work after installation.
+
+Then run the dashboard:
+
+```bash
+fluorite run --mode proxy --proxy-port 8899 --web-port 8787
+```
+
+Open <http://127.0.0.1:8787>.
+```
+
+Both `fluorite ...` and `python -m fluorite ...` work after installation.
 
 Both `fluorite ...` and `python -m fluorite ...` work after installation.
 
