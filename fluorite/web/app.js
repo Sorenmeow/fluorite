@@ -30,12 +30,12 @@ const state = {
   theme: 'light',
   flagItems: [],
   keybinds: [],
+  hotkeyGlobal: null,
   recording: null,
   kbPending: null,
 };
 
 const THEME_STORAGE = 'fluorite.theme';
-const KEYBIND_STORAGE = 'fluorite.keybinds.v1';
 const THEMES = new Set([
   'light', 'dark', 'fluorite', 'fluorite-dark',
   'solarized-light', 'solarized-dark', 'nord', 'dracula', 'gruvbox', 'tokyo-night', 'catppuccin',
@@ -209,38 +209,27 @@ function comboFromEvent(ev) {
   return { combo, label };
 }
 
-function loadKeybinds() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEYBIND_STORAGE) || '[]');
-    if (!Array.isArray(raw)) return [];
-    const out = [];
-    const seenFlags = new Set();
-    const seenCombos = new Set();
-    for (const item of raw) {
-      if (!item || typeof item.combo !== 'string' || typeof item.flag !== 'string') continue;
-      if (!validFlagName(item.flag)) continue;
-      const flagKey = item.flag.toLowerCase();
-      if (seenFlags.has(flagKey) || seenCombos.has(item.combo)) continue;
-      seenFlags.add(flagKey);
-      seenCombos.add(item.combo);
-      out.push({
-        flag: item.flag,
-        combo: item.combo,
-        label: typeof item.label === 'string' && item.label ? item.label : item.combo,
-      });
-      if (out.length >= 64) break;
-    }
-    return out;
-  } catch (err) {
-    return [];
-  }
+function applyKeybindsPayload(data) {
+  const items = data && Array.isArray(data.keybinds) ? data.keybinds : [];
+  state.keybinds = items.map((item) => ({
+    flag: item.flag,
+    combo: item.combo,
+    label: item.label || item.combo,
+    registered: item.registered === true,
+    error: item.error || '',
+  }));
+  state.hotkeyGlobal = (data && data.global) || null;
+  renderKeybinds();
+  if (state.detail) renderEditor();
 }
 
-function saveKeybinds() {
+async function loadKeybinds() {
   try {
-    localStorage.setItem(KEYBIND_STORAGE, JSON.stringify(state.keybinds));
+    applyKeybindsPayload(await api('/api/keybinds'));
+    return true;
   } catch (err) {
-    toast('Could not save keybinds in this browser', true);
+    toast('Could not load keybinds: ' + err.message, true);
+    return false;
   }
 }
 
@@ -253,7 +242,7 @@ function keybindForCombo(combo) {
   return state.keybinds.find((item) => item.combo === combo) || null;
 }
 
-function addKeybind(flag, combo, label) {
+async function addKeybind(flag, combo, label) {
   const name = String(flag || '').trim();
   if (!validFlagName(name)) {
     toast('Flag names must start with a letter and use letters, digits or underscores', true);
@@ -263,24 +252,36 @@ function addKeybind(flag, combo, label) {
     toast('Record a shortcut first', true);
     return false;
   }
-  state.keybinds = state.keybinds.filter(
-    (item) => item.flag.toLowerCase() !== name.toLowerCase() && item.combo !== combo
-  );
-  state.keybinds.push({ flag: name, combo, label: label || combo });
-  saveKeybinds();
-  renderKeybinds();
-  if (state.detail && state.detail.name.toLowerCase() === name.toLowerCase()) renderEditor();
-  if (state.tab === 'flags') loadFlags();
-  return true;
+  try {
+    const data = await api('/api/keybinds', { method: 'POST', body: { flag: name, combo } });
+    applyKeybindsPayload(data);
+    const item = keybindForFlag(name);
+    const shown = (item && item.label) || label || combo;
+    if (item && item.registered) {
+      toast('Bound ' + shown + ' to ' + name + ' globally');
+    } else {
+      const why = (item && item.error) || 'the global listener could not register it';
+      toast('Saved ' + shown + ' for ' + name + ', but it is not global: ' + why, true);
+    }
+    if (state.tab === 'flags') loadFlags();
+    return true;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  }
 }
 
-function removeKeybind(flag) {
-  const lowered = String(flag || '').toLowerCase();
-  state.keybinds = state.keybinds.filter((item) => item.flag.toLowerCase() !== lowered);
-  saveKeybinds();
-  renderKeybinds();
-  if (state.detail && state.detail.name.toLowerCase() === lowered) renderEditor();
-  if (state.tab === 'flags') loadFlags();
+async function removeKeybind(flag) {
+  try {
+    const data = await api('/api/keybinds/' + encodeURIComponent(flag), { method: 'DELETE' });
+    applyKeybindsPayload(data);
+    if (data.removed) toast('Removed keybind for ' + flag);
+    if (state.tab === 'flags') loadFlags();
+    return !!data.removed;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  }
 }
 
 let toggleBusy = false;
@@ -338,29 +339,65 @@ function cancelRecording() {
   }
 }
 
+function renderHotkeyStatus() {
+  const box = $('#keybind-global');
+  if (!box) return;
+  const g = state.hotkeyGlobal;
+  if (!g) {
+    box.className = 'kb-global hidden';
+    box.innerHTML = '';
+    return;
+  }
+  let tone = 'warn';
+  let title = 'Global shortcuts unavailable';
+  let detail = g.detail || '';
+  if (g.active) {
+    tone = 'active';
+    title = 'Global shortcuts active';
+    detail = (g.label ? g.label + ' \u2014 ' : '') + detail;
+  } else if (g.backend === 'disabled') {
+    tone = 'off';
+    title = 'Global shortcuts are off';
+  }
+  box.className = 'kb-global ' + tone;
+  box.innerHTML =
+    '<span class="kb-global-title">' + esc(title) + '</span>' +
+    '<span class="kb-global-detail">' + esc(detail) + '</span>';
+}
+
 function renderKeybinds() {
   const list = $('#keybind-list');
   if (!list) return;
+  renderHotkeyStatus();
   updateKeybindRecorderUi();
   if (!state.keybinds.length) {
     list.innerHTML =
       '<div class="empty-box rich-box">' +
       '<div class="empty-mark">\u25c7</div>' +
       '<div class="empty-title">No keybinds yet</div>' +
-      '<p class="muted small">Record a shortcut and flag name here, or bind a flag from its editor on the Flags tab.</p>' +
+      '<p class="muted small">Record a shortcut and flag name here, or bind a flag from its editor on the Flags tab. Saved shortcuts are watched by the running Fluorite process.</p>' +
       '</div>';
     return;
   }
   list.innerHTML = state.keybinds
-    .map((item, index) =>
-      '<div class="keybind-row" data-kb-index="' + index + '">' +
-      '<kbd>' + esc(item.label) + '</kbd>' +
-      '<span class="keybind-flag">' + esc(item.flag) + '</span>' +
-      '<span class="keybind-actions">' +
-      '<button class="btn small" data-kb-act="toggle" type="button">Toggle now</button>' +
-      '<button class="btn small danger" data-kb-act="remove" type="button">Remove</button>' +
-      '</span></div>'
-    )
+    .map((item, index) => {
+      const status = item.registered
+        ? '<span class="tag pin" title="Registered system-wide">global</span>'
+        : '<span class="tag off" title="' + esc(item.error || 'Not registered') + '">inactive</span>';
+      const error = item.registered || !item.error
+        ? ''
+        : '<span class="keybind-error">' + esc(item.error) + '</span>';
+      return (
+        '<div class="keybind-row' + (item.registered ? '' : ' inactive') + '" data-kb-index="' + index + '">' +
+        '<kbd>' + esc(item.label) + '</kbd>' +
+        '<span class="keybind-main"><span class="keybind-flag">' + esc(item.flag) + '</span>' + error + '</span>' +
+        status +
+        '<span class="keybind-actions">' +
+        '<button class="btn small" data-kb-act="toggle" type="button">Toggle now</button>' +
+        '<button class="btn small danger" data-kb-act="remove" type="button">Remove</button>' +
+        '</span></div>'
+      );
+    })
     .join('');
 }
 
@@ -627,7 +664,10 @@ function renderEditor() {
   if (kbRecording) {
     keybindBlock += '<button class="btn small recording" id="ed-bind" type="button">Press shortcut\u2026</button><span class="muted small">Esc cancels</span>';
   } else if (kb) {
-    keybindBlock += '<span class="kb-row"><kbd>' + esc(kb.label) + '</kbd>' +
+    const kbState = kb.registered
+      ? ''
+      : ' <span class="tag off" title="' + esc(kb.error || 'Not registered globally') + '">inactive</span>';
+    keybindBlock += '<span class="kb-row"><kbd>' + esc(kb.label) + '</kbd>' + kbState +
       '<button class="btn small" id="ed-bind" type="button">Change</button>' +
       '<button class="btn small" id="ed-unbind" type="button">Remove</button></span>';
   } else {
@@ -698,8 +738,7 @@ async function editorAction(action) {
       startRecording('editor', d.name);
       return;
     } else if (action === 'unbind') {
-      removeKeybind(d.name);
-      toast('Keybind removed for ' + d.name);
+      await removeKeybind(d.name);
       return;
     } else if (action === 'close') {
       state.selected = null;
@@ -1222,8 +1261,9 @@ function bindEvents() {
   $('#setup-refresh').addEventListener('click', () => refreshBaseline($('#setup-refresh')));
   $('#theme-select').addEventListener('change', (ev) => applyTheme(ev.target.value));
 
-  // Global keybind handling: recording first, then toggle shortcuts.
-  document.addEventListener('keydown', (ev) => {
+  // Recording plus focused-dashboard fallback for shortcuts the OS listener
+  // could not register. Registered shortcuts are handled by the backend only.
+  document.addEventListener('keydown', async (ev) => {
     if (state.recording) {
       if (ev.key === 'Escape') {
         ev.preventDefault();
@@ -1247,9 +1287,8 @@ function bindEvents() {
         state.kbPending = pressed;
         updateKeybindRecorderUi();
       } else if (rec.mode === 'editor') {
-        const ok = addKeybind(rec.flag, pressed.combo, pressed.label);
-        if (ok) toast('Bound ' + pressed.label + ' to ' + rec.flag);
-        renderEditor();
+        await addKeybind(rec.flag, pressed.combo, pressed.label);
+        if (state.detail) renderEditor();
       }
       return;
     }
@@ -1262,10 +1301,11 @@ function bindEvents() {
     const bind = keybindForCombo(pressed.combo);
     if (!bind) return;
     ev.preventDefault();
-    toggleFlag(bind.flag);
+    if (state.hotkeyGlobal && state.hotkeyGlobal.active && bind.registered) return;
+    await toggleFlag(bind.flag);
   }, true);
 
-  $('#keybind-form').addEventListener('submit', (ev) => {
+  $('#keybind-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const flag = $('#kb-flag').value.trim();
     if (!validFlagName(flag)) {
@@ -1278,8 +1318,7 @@ function bindEvents() {
       startRecording('form');
       return;
     }
-    if (addKeybind(flag, state.kbPending.combo, state.kbPending.label)) {
-      toast('Bound ' + state.kbPending.label + ' to ' + flag);
+    if (await addKeybind(flag, state.kbPending.combo, state.kbPending.label)) {
       $('#kb-flag').value = '';
       state.kbPending = null;
       updateKeybindRecorderUi();
@@ -1289,17 +1328,16 @@ function bindEvents() {
     if (state.recording && state.recording.mode === 'form') cancelRecording();
     else startRecording('form');
   });
-  $('#keybind-list').addEventListener('click', (ev) => {
+  $('#keybind-list').addEventListener('click', async (ev) => {
     const btn = ev.target.closest('[data-kb-act]');
     if (!btn) return;
     const row = btn.closest('[data-kb-index]');
     const item = state.keybinds[Number(row && row.dataset.kbIndex)];
     if (!item) return;
     if (btn.dataset.kbAct === 'remove') {
-      removeKeybind(item.flag);
-      toast('Removed keybind for ' + item.flag);
+      await removeKeybind(item.flag);
     } else if (btn.dataset.kbAct === 'toggle') {
-      toggleFlag(item.flag);
+      await toggleFlag(item.flag);
     }
   });
   $('#btn-copy-json').addEventListener('click', copyVisibleJson);
@@ -1595,12 +1633,11 @@ function bindEvents() {
 }
 
 async function init() {
-  state.keybinds = loadKeybinds();
   applyTheme(loadTheme());
   bindEvents();
   renderImportPreview();
   renderKeybinds();
-  await refreshStatus();
+  await Promise.all([refreshStatus(), loadKeybinds()]);
   await loadFlags();
   setInterval(refreshStatus, 2000);
   setInterval(() => {

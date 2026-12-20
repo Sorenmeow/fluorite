@@ -1035,6 +1035,24 @@ kbd, .kb-chip {
 .kb-chip { font-size: 9.5px; padding: 0 4px; margin-left: 4px; vertical-align: bottom; }
 
 /* keybinds */
+.kb-global {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--muted);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 12px;
+}
+.kb-global.active { border-left-color: var(--ok); }
+.kb-global.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.kb-global.off { border-left-color: var(--line-strong); }
+.kb-global-title { font-weight: 600; white-space: nowrap; }
+.kb-global-detail { color: var(--muted); overflow-wrap: anywhere; }
 .keybinds-grid { display: grid; grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr); gap: 22px; align-items: start; }
 .keybind-form-card { overflow: hidden; }
 .keybind-form { padding: 13px 14px 14px; display: flex; flex-direction: column; gap: 7px; }
@@ -1054,7 +1072,10 @@ kbd, .kb-chip {
   padding: 9px 11px;
   box-shadow: var(--shadow);
 }
+.keybind-row.inactive { border-left-color: var(--warn); }
+.keybind-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .keybind-flag { font-family: var(--mono); font-size: 12px; word-break: break-all; }
+.keybind-error { color: var(--bad); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .keybind-actions { margin-left: auto; display: flex; gap: 5px; flex: none; }
 .kb-list-col .note { margin-top: 12px; margin-bottom: 0; max-width: none; }
 

@@ -27,6 +27,7 @@ from .config import (
 )
 from .dns import Resolver
 from .hosts import HostsError, HostsManager
+from .hotkeys import GlobalHotkeys, KeybindStore
 from .http1 import SocketBuffer, parse_response_head
 from .logbus import LogBus
 from .proxy import InterceptProxy, ProxyError
@@ -116,6 +117,10 @@ class FluoriteService:
         self.log.info(f"{APP_NAME} {__version__}")
         self.authority = Authority(cert_dir(), self.log)
         self.store = FlagStore(data_dir(), self.config, self.log)
+        self.keybind_store = KeybindStore(data_dir(), self.log)
+        self.hotkeys = GlobalHotkeys(
+            self.keybind_store, self._toggle_from_hotkey, log=self.log
+        )
         self.resolver = Resolver(
             self.config.fallback_dns, ttl=120, log=self.log
         )
@@ -166,11 +171,47 @@ class FluoriteService:
 
     def close(self) -> None:
         try:
+            self.hotkeys.stop()
             self.stop_capture()
         finally:
             if self._lock_taken:
                 self._instance_lock.release()
                 self._lock_taken = False
+
+    # -------------------------------------------------------------- keybinds
+    def start_hotkeys(self) -> dict:
+        return self.hotkeys.start()
+
+    def _toggle_from_hotkey(self, name: str) -> None:
+        result = self.toggle_flag(name, source="keybind")
+        self.log.info(
+            f"Keybind toggled {name} ({result['action']})"
+        )
+
+    def toggle_flag(self, name: str, source: str = "api") -> dict:
+        action = self.store.toggle_flag(name)
+        self._emit_event(
+            "flag_toggled", {"name": name, "action": action, "source": source}
+        )
+        return {"ok": True, "action": action, "flag": self.store.flag_detail(name)}
+
+    def keybinds_payload(self) -> dict:
+        return self.hotkeys.bindings_payload(self.keybind_store.list())
+
+    def set_keybind(self, flag: str, combo: str) -> dict:
+        keybind = self.keybind_store.add(flag, combo)
+        self.hotkeys.refresh()
+        self._emit_event(
+            "keybind_set", {"flag": keybind.flag, "combo": keybind.combo}
+        )
+        return self.keybinds_payload()
+
+    def remove_keybind(self, flag: str) -> dict:
+        removed = self.keybind_store.remove(flag)
+        if removed:
+            self.hotkeys.refresh()
+            self._emit_event("keybind_removed", {"flag": flag})
+        return {**self.keybinds_payload(), "removed": removed}
 
     # ---------------------------------------------------------------- capture
     @property

@@ -182,16 +182,38 @@ the browser.
   one JSON object.
 - **Layers** - create, edit, reorder, toggle and delete layers; shows the
   effective order.
-- **Keybinds** - record shortcuts that toggle a flag override while the
-  dashboard is focused. A shortcut disables an enabled pin, enables a disabled
-  pin, restores a removed flag, or removes an unpinned baseline flag. Keybinds
-  are saved in the browser and ignored while typing in fields.
+- **Keybinds** - record system-wide shortcuts that toggle a flag override from
+  any focused app while Fluorite is running. A shortcut disables an enabled
+  pin, enables a disabled pin, restores a removed flag, or removes an unpinned
+  baseline flag. Keybinds are saved to `keybinds.json` in the data folder and
+  registered by the local process, not by the browser.
 - **Import** - paste or upload `.json` and `.txt` flag data, drop a file onto
   the box, preview the detected format and flag count, then add to pins or a
   new layer (or merge/replace a full stack export).
 - **Network** - start/stop capture, switch hosts/proxy mode, refresh the
   baseline, run trust patching, view traffic counters and the traffic log.
 - **Doctor** - runs the same checks as `fluorite doctor`, plus self-test.
+
+### Global keybinds
+
+Global shortcuts are handled by the running Fluorite process so they keep
+working while Roblox or another application has focus:
+
+- **Windows** uses `RegisterHotKey` on a dedicated message-loop thread.
+- **Linux/X11** uses passive `XGrabKey` grabs on the root window, covering X11
+  and XWayland applications (including Caps Lock and Num Lock variants).
+- **Linux input fallback** reads keyboard events from `/dev/input/event*`
+  without consuming them. It is preferred on Wayland when readable (run as
+  root or add your user to the `input` group) and also works without X11. It
+  needs read access to the input devices; native Wayland apps are not covered
+  by the X11 backend alone.
+
+The Keybinds tab reports which backend is active and marks shortcuts the OS
+refused as inactive, with the reason (for example, already claimed by another
+app). Unregistered shortcuts still work while the dashboard itself is focused;
+registered shortcuts are never toggled twice. Set `FLUORITE_NO_HOTKEYS=1` to
+disable global registration. Choose uncommon combinations, because registered
+shortcuts fire regardless of which field or app has focus.
 
 The default data folder starts with an empty stack, so the Flags tab shows a
 short setup banner and quick actions (start capture, refresh baseline, paste
@@ -281,13 +303,15 @@ pip install -e ".[dev]"
 pytest
 ```
 
-97 tests cover HTTP/1.1 parsing, the stack store and validation, paste/JSON
+122 tests cover HTTP/1.1 parsing, the stack store and validation, paste/JSON
 import parsing, full-catalog search ranking, flag toggle and keybind API
-behavior, hosts block management, certificate generation, Roblox bundle
-patching, upstream fetch and retry logic, TLS interception end-to-end
-(including keep-alive, HEAD, `Expect: 100-continue`, chunked bodies, CONNECT
-tunnels and 502 handling), the service lifecycle/doctor/selftest and the
-dashboard API including preview and paste-import endpoints.
+behavior, global shortcut parsing/persistence/backend selection (plus an
+optional Xvfb/X11 integration check), hosts block management, certificate
+generation, Roblox bundle patching, upstream fetch and retry logic, TLS
+interception end-to-end (including keep-alive, HEAD, `Expect: 100-continue`,
+chunked bodies, CONNECT tunnels and 502 handling), the service
+lifecycle/doctor/selftest and the dashboard API including preview and
+paste-import endpoints.
 
 ## Notes
 

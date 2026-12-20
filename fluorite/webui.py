@@ -57,6 +57,10 @@ class WebUI:
         url = f"http://{host}:{self.port}/"
         service.web_url = url
         service.log.info(f"Dashboard: {url}")
+        try:
+            service.start_hotkeys()
+        except Exception as exc:
+            service.log.warn(f"Could not start global hotkeys: {exc}")
         return url
 
     def stop(self) -> None:
@@ -265,6 +269,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             self._json(200, service.status())
             return
+        if path == "/api/keybinds":
+            self._json(200, service.keybinds_payload())
+            return
         if path == "/api/logs":
             since = int((query.get("since") or ["0"])[0] or 0)
             entries, cursor = service.log.since(since)
@@ -355,6 +362,20 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/capture/stop" and method == "POST":
             self._json(200, service.stop_capture())
             service._emit_event("capture_stopped", {})
+            return
+        if path == "/api/keybinds" and method == "POST":
+            flag = body.get("flag")
+            combo = body.get("combo")
+            if not isinstance(flag, str) or not flag.strip():
+                raise ValueError("'flag' is required")
+            if not isinstance(combo, str) or not combo.strip():
+                raise ValueError("'combo' is required")
+            self._json(200, {"ok": True, **service.set_keybind(flag, combo)})
+            return
+        match = re.fullmatch(r"/api/keybinds/([^/]+)", path)
+        if match and method == "DELETE":
+            flag = unquote(match.group(1))
+            self._json(200, {"ok": True, **service.remove_keybind(flag)})
             return
         if path == "/api/refresh" and method == "POST":
             key = body.get("channel") or DEFAULT_CHANNEL
@@ -467,9 +488,7 @@ class _Handler(BaseHTTPRequestHandler):
             name = unquote(match.group(1))
             action = match.group(2)
             if action == "toggle":
-                result = service.store.toggle_flag(name)
-                service._emit_event("flag_toggled", {"name": name, "action": result})
-                self._json(200, {"ok": True, "action": result, "flag": service.store.flag_detail(name)})
+                self._json(200, service.toggle_flag(name))
                 return
             if action == "enabled":
                 service.store.set_pin_enabled(name, bool(body.get("enabled", True)))

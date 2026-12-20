@@ -202,9 +202,11 @@
     <div class="page-head">
       <div>
         <h1>Keybinds</h1>
-        <p class="sub">Toggle a flag override from the keyboard while this dashboard is open.</p>
+        <p class="sub">Toggle a flag override from any focused app with system-wide shortcuts while Fluorite is running.</p>
       </div>
     </div>
+
+    <div id="keybind-global" class="kb-global hidden" role="status" aria-live="polite"></div>
 
     <div class="keybinds-grid">
       <div class="card keybind-form-card">
@@ -229,10 +231,10 @@
       <div class="kb-list-col">
         <div class="section-head">
           <h2>Active keybinds</h2>
-          <span class="muted small">ignored while typing in a field</span>
+          <span class="muted small">system-wide while Fluorite runs</span>
         </div>
         <div id="keybind-list" class="keybind-list"></div>
-        <div class="note">Each shortcut toggles the flag override: enabled pins are disabled and vice versa, removed flags are restored, and unpinned baseline flags are removed from the payload. Browser-reserved shortcuts may not be capturable.</div>
+        <div class="note">Each shortcut toggles the flag override from any focused app: enabled pins are disabled and vice versa, removed flags are restored, and unpinned baseline flags are removed from the payload. Shortcuts already reserved by another app are marked inactive; choose uncommon combinations.</div>
       </div>
     </div>
   </section>

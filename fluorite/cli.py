@@ -226,6 +226,11 @@ def cmd_run(args: argparse.Namespace, *, open_browser: bool) -> int:
             service.close()
             return _die(f"could not start the dashboard: {exc}")
 
+    try:
+        service.start_hotkeys()
+    except Exception as exc:
+        service.log.warn(f"Could not start global hotkeys: {exc}")
+
     if config.mode == "hosts" and not service.status()["admin"]:
         service.log.warn(
             "Not running elevated: hosts mode needs admin/root. "

@@ -260,3 +260,60 @@ def test_start_capture_in_proxy_mode_needs_no_elevation(env, config, monkeypatch
         service.stop_capture()
     finally:
         service.close()
+
+
+def test_keybind_hotkey_toggles_flag_and_refreshes_listener(env, config, monkeypatch):
+    from fluorite import hotkeys as hotkeys_mod
+
+    class FakeBackend:
+        name = "fake"
+        label = "Fake global hotkeys"
+        detail = "fake test backend"
+
+        def __init__(self):
+            self.started = []
+            self.stops = 0
+            self.callback = None
+
+        def start(self, bindings, callback, log=None):
+            self.started.append(list(bindings))
+            self.callback = callback
+            return {bind.flag: (True, "") for bind in bindings}
+
+        def stop(self):
+            self.stops += 1
+
+    backend = FakeBackend()
+    monkeypatch.setattr(hotkeys_mod, "_backend_candidates", lambda: [backend])
+    monkeypatch.delenv("FLUORITE_NO_HOTKEYS", raising=False)
+
+    service = FluoriteService(config, take_lock=False)
+    try:
+        _baseline(service)
+        status = service.start_hotkeys()
+        assert status["active"] is True and status["backend"] == "fake"
+
+        payload = service.set_keybind("FFlagExample", "Ctrl+Shift+KeyE")
+        assert payload["keybinds"][0]["registered"] is True
+        assert [b.combo for b in backend.started[-1]] == ["Ctrl+Shift+KeyE"]
+
+        backend.callback("FFlagExample")
+        assert service.store.flag_detail("FFlagExample")["deleted"] is True
+        backend.callback("FFlagExample")
+        assert service.store.flag_detail("FFlagExample")["deleted"] is False
+
+        events, _ = service.events_since(0)
+        toggles = [
+            event for event in events
+            if event["type"] == "flag_toggled"
+            and event["data"].get("name") == "FFlagExample"
+        ]
+        assert len(toggles) == 2
+        assert all(event["data"]["source"] == "keybind" for event in toggles)
+
+        stops_before = backend.stops
+        removed = service.remove_keybind("FFlagExample")
+        assert removed["removed"] is True and removed["keybinds"] == []
+        assert backend.stops > stops_before
+    finally:
+        service.close()

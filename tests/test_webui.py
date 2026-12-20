@@ -18,6 +18,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("FLUORITE_QUIET", "1")
+    # API tests must never grab real desktop shortcuts.
+    monkeypatch.setenv("FLUORITE_NO_HOTKEYS", "1")
     monkeypatch.setattr(trust, "install_os_store", lambda *a, **k: (False, "test"))
     monkeypatch.setattr(trust, "install_system_store", lambda *a, **k: (False, "test"))
     return tmp_path
@@ -75,12 +77,15 @@ def test_static_assets_and_security_headers(web):
     assert "fluorite" in html.lower()
     assert "/app.js" in html and "/style.css" in html
     assert 'id="theme-select"' in html and 'id="tab-keybinds"' in html
+    assert 'id="keybind-global"' in html
     assert "Content-Security-Policy" not in headers  # not required, still check basics
     assert headers.get("Cache-Control") == "no-store"
     assert headers.get("X-Content-Type-Options") == "nosniff"
 
     status, js, headers = call(port, "GET", "/app.js", api=False)
     assert status == 200 and b"X-Fluorite" in js
+    assert b"/api/keybinds" in js
+    assert b"fluorite.keybinds.v1" not in js
     assert "javascript" in headers.get("Content-Type", "")
     status, css, _ = call(port, "GET", "/style.css", api=False)
     assert status == 200 and b"--paper" in css
@@ -444,3 +449,64 @@ def test_doctor_endpoint(web):
     assert "checks" in data and isinstance(data["checks"], list)
     names = [c["name"] for c in data["checks"]]
     assert "Root CA" in names and "Live settings response" in names
+
+
+def test_keybind_api_persists_and_reports_global_state(web):
+    _, service, port = web
+
+    status, data, _ = call(port, "GET", "/api/keybinds")
+    assert status == 200
+    assert data["keybinds"] == []
+    assert data["global"]["enabled"] is False
+    assert data["global"]["active"] is False
+    assert data["global"]["backend"] == "disabled"
+    assert "FLUORITE_NO_HOTKEYS" in data["global"]["detail"]
+
+    # Invalid flag names and shortcuts are rejected with a 400.
+    status, err, _ = call(port, "POST", "/api/keybinds", {"flag": "bad-name", "combo": "Ctrl+Shift+KeyE"})
+    assert status == 400
+    status, err, _ = call(port, "POST", "/api/keybinds", {"flag": "FFlagExample", "combo": "KeyE"})
+    assert status == 400
+    status, err, _ = call(port, "POST", "/api/keybinds", {"flag": "", "combo": "Ctrl+Shift+KeyE"})
+    assert status == 400
+    status, err, _ = call(port, "POST", "/api/keybinds", {"flag": "FFlagExample", "combo": ""})
+    assert status == 400
+
+    status, data, _ = call(
+        port, "POST", "/api/keybinds", {"flag": "FFlagExample", "combo": "ctrl+shift+keye"}
+    )
+    assert status == 200 and data["ok"] is True
+    assert len(data["keybinds"]) == 1
+    item = data["keybinds"][0]
+    assert item["flag"] == "FFlagExample"
+    assert item["combo"] == "Ctrl+Shift+KeyE"
+    assert item["label"] == "Ctrl+Shift+E"
+    assert item["registered"] is False
+    assert "FLUORITE_NO_HOTKEYS" in item["error"]
+
+    # Persisted to disk in the data directory and returned by GET.
+    raw = json.loads(service.keybind_store.path.read_text(encoding="utf-8"))
+    assert raw["keybinds"][0]["flag"] == "FFlagExample"
+    status, data, _ = call(port, "GET", "/api/keybinds")
+    assert [kb["flag"] for kb in data["keybinds"]] == ["FFlagExample"]
+
+    # Adding another shortcut for the same flag replaces the old one.
+    status, data, _ = call(
+        port, "POST", "/api/keybinds", {"flag": "FFlagExample", "combo": "Alt+KeyB"}
+    )
+    assert status == 200 and len(data["keybinds"]) == 1
+    assert data["keybinds"][0]["combo"] == "Alt+KeyB"
+
+    # Bindings survive a fresh store load (service restart).
+    from fluorite.hotkeys import KeybindStore
+
+    assert [kb.flag for kb in KeybindStore(service.keybind_store.path.parent).list()] == [
+        "FFlagExample"
+    ]
+
+    status, data, _ = call(port, "DELETE", "/api/keybinds/FFlagExample")
+    assert status == 200 and data["removed"] is True and data["keybinds"] == []
+    status, data, _ = call(port, "DELETE", "/api/keybinds/FFlagExample")
+    assert status == 200 and data["removed"] is False
+    status, err, _ = call(port, "DELETE", "/api/keybinds/bad-name")
+    assert status == 400
