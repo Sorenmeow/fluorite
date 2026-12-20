@@ -26,7 +26,7 @@ an explicit proxy (handy for Wine, Vinegar or Sober).
    Windows the CA is also added to the current user's Root store with
    `certutil`.
 
-The dynamic-reload flag `DFIntSecondsBetweenDynamicVariableReloading` is forced
+The dynamic-reload flag `DFIntSimTimestepMultiplierDebounceCount` is forced
 to `1` while `auto_dynamic_reload` is enabled (default), so the client picks up
 changes quickly. A pin on that exact flag is rejected while auto reload is on.
 
@@ -74,11 +74,37 @@ layer; invalid entries are skipped and reported in the preview.
 From this repository:
 
 ```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux:   . .venv/bin/activate
-pip install -e .            # or: pip install -e ".[dev]"
+git clone https://github.com/Eggblocked/fluorite.git ~/fluorite
+cd ~/fluorite
 ```
+
+Create a virtual environment and install:
+
+**Windows (PowerShell)**
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e .
+```
+
+**Linux / macOS**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e .
+```
+
+Both `fluorite ...` and `python -m fluorite ...` work after installation.
+
+Then run the dashboard:
+
+```bash
+fluorite run --mode proxy --proxy-port 8899 --web-port 8787
+```
+
+Open <http://127.0.0.1:8787>.
 
 Both `fluorite ...` and `python -m fluorite ...` work after installation.
 

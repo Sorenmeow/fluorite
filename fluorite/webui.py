@@ -322,6 +322,23 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/doctor":
             self._json(200, service.doctor())
             return
+        if path == "/api/config":
+            self._json(200, service.config.to_dict())
+            return
+        if path == "/api/channels" and method == "GET":
+            channels = {}
+            for key in service.store.channels():
+                channels[key] = service.store.baseline_meta(key)
+            self._json(200, {"channels": channels})
+            return
+        if path == "/api/events" and method == "GET":
+            try:
+                cursor = int((query.get("since") or ["0"])[0] or 0)
+            except (ValueError, TypeError):
+                cursor = 0
+            entries, seq = service.events_since(cursor)
+            self._json(200, {"events": entries, "cursor": seq})
+            return
         self._error(404, "unknown endpoint")
 
     # ------------------------------------------------------------------ writes
@@ -333,16 +350,21 @@ class _Handler(BaseHTTPRequestHandler):
             if mode is not None and mode not in ("hosts", "proxy"):
                 raise ValueError("mode must be 'hosts' or 'proxy'")
             self._json(200, service.start_capture(mode))
+            service._emit_event("capture_started", {"mode": mode})
             return
         if path == "/api/capture/stop" and method == "POST":
             self._json(200, service.stop_capture())
+            service._emit_event("capture_stopped", {})
             return
         if path == "/api/refresh" and method == "POST":
             key = body.get("channel") or DEFAULT_CHANNEL
-            self._json(200, service.refresh_baseline(str(key)))
+            result = service.refresh_baseline(str(key))
+            service._emit_event("baseline_refreshed", {"channel": key, "ok": result.get("ok")})
+            self._json(200, result)
             return
         if path == "/api/trust" and method == "POST":
             self._json(200, {"results": service.patch_trust()})
+            service._emit_event("trust_patched", {})
             return
         if path == "/api/selftest" and method == "POST":
             self._json(200, service.selftest())
@@ -350,7 +372,13 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/import" and method == "POST":
             data = body.get("data") if isinstance(body.get("data"), dict) else body
             merge = bool(body.get("merge", True))
-            self._json(200, service.store.import_payload(data, merge=merge))
+            result = service.store.import_payload(data, merge=merge)
+            service._emit_event("stack_imported", {
+                "imported_pins": result.get("imported_pins", 0),
+                "imported_layers": result.get("imported_layers", 0),
+                "merge": merge,
+            })
+            self._json(200, result)
             return
         if path == "/api/import/preview" and method == "POST":
             text = body.get("text")
@@ -382,6 +410,39 @@ class _Handler(BaseHTTPRequestHandler):
             service.store.clear_pins()
             self._json(200, {"ok": True})
             return
+        if path == "/api/logs/clear" and method == "POST":
+            service.log.clear()
+            self._json(200, {"ok": True})
+            return
+
+        # ---- snapshots
+        if path == "/api/snapshots" and method == "GET":
+            self._json(200, {"snapshots": service.store.snapshot_list()})
+            return
+        if path == "/api/snapshots" and method == "POST":
+            name = str(body.get("name") or "").strip()
+            if not name:
+                raise ValueError("'name' is required")
+            payload = service.store.snapshot_save(name)
+            service._emit_event("snapshot_saved", {"name": name})
+            self._json(200, {"ok": True, "snapshot": payload})
+            return
+        match = re.fullmatch(r"/api/snapshots/([^/]+)/load", path)
+        if match and method == "POST":
+            name = unquote(match.group(1))
+            merge = bool(body.get("merge", True))
+            result = service.store.snapshot_load(name, merge=merge)
+            service._emit_event("snapshot_loaded", {"name": name, "merge": merge})
+            self._json(200, {"ok": True, "result": result})
+            return
+        match = re.fullmatch(r"/api/snapshots/([^/]+)", path)
+        if match and method == "DELETE":
+            name = unquote(match.group(1))
+            ok = service.store.snapshot_delete(name)
+            if ok:
+                service._emit_event("snapshot_deleted", {"name": name})
+            self._json(200, {"ok": ok})
+            return
 
         # ---- flags
         match = re.fullmatch(r"/api/flags/([^/]+)", path)
@@ -392,10 +453,12 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError("'value' is required")
                 enabled = bool(body.get("enabled", True))
                 pin = service.store.set_pin(name, body["value"], enabled)
+                service._emit_event("pin_changed", {"name": name, "value": body["value"], "enabled": enabled})
                 self._json(200, {"ok": True, "flag": service.store.flag_detail(name)})
                 return
             if method == "DELETE":
                 service.store.reset_flag(name)
+                service._emit_event("pin_removed", {"name": name})
                 self._json(200, {"ok": True, "flag": service.store.flag_detail(name)})
                 return
             raise LookupError("method not allowed for this endpoint")
@@ -405,10 +468,13 @@ class _Handler(BaseHTTPRequestHandler):
             action = match.group(2)
             if action == "enabled":
                 service.store.set_pin_enabled(name, bool(body.get("enabled", True)))
+                service._emit_event("pin_toggled", {"name": name, "enabled": bool(body.get("enabled", True))})
             elif action == "delete":
                 service.store.delete_flag(name)
+                service._emit_event("flag_deleted", {"name": name})
             else:
                 service.store.restore_flag(name)
+                service._emit_event("flag_restored", {"name": name})
             self._json(200, {"ok": True, "flag": service.store.flag_detail(name)})
             return
 
@@ -424,6 +490,7 @@ class _Handler(BaseHTTPRequestHandler):
                 from_pins=bool(body.get("from_pins", False)),
                 enabled=bool(body.get("enabled", True)),
             )
+            service._emit_event("layer_created", {"id": layer.id, "name": layer.name})
             self._json(200, {"ok": True, "layer": layer.summary()})
             return
         match = re.fullmatch(r"/api/layers/([^/]+)", path)
@@ -445,10 +512,12 @@ class _Handler(BaseHTTPRequestHandler):
                     flags=flags,
                     enabled=body.get("enabled"),
                 )
+                service._emit_event("layer_updated", {"id": layer_id, "name": updated.name})
                 self._json(200, {"ok": True, "layer": updated.summary()})
                 return
             if method == "DELETE":
                 service.store.delete_layer(layer_id)
+                service._emit_event("layer_deleted", {"id": layer_id})
                 self._json(200, {"ok": True})
                 return
         match = re.fullmatch(r"/api/layers/([^/]+)/(toggle|move)", path)
@@ -456,9 +525,11 @@ class _Handler(BaseHTTPRequestHandler):
             layer_id = unquote(match.group(1))
             if match.group(2) == "toggle":
                 layer = service.store.toggle_layer(layer_id, body.get("enabled"))
+                service._emit_event("layer_toggled", {"id": layer_id, "enabled": layer.enabled})
                 self._json(200, {"ok": True, "layer": layer.summary()})
             else:
                 layers = service.store.move_layer(layer_id, str(body.get("direction") or ""))
+                service._emit_event("layer_moved", {"id": layer_id, "direction": str(body.get("direction") or "")})
                 self._json(200, {"ok": True, "layers": layers})
             return
 

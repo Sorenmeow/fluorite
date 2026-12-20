@@ -11,10 +11,11 @@ import sys
 import time
 import webbrowser
 from pathlib import Path
+from typing import Any
 
 from . import __version__
 from .channels import DEFAULT_CHANNEL
-from .config import APP_NAME, Config, data_dir
+from .config import APP_NAME, Config, data_dir, is_admin
 from .logbus import LogBus
 from .service import FluoriteService, ServiceError
 from .store import (
@@ -677,6 +678,81 @@ def cmd_untrust(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_setup(args: argparse.Namespace) -> int:
+    """One-shot setup: trust, start capture, open the dashboard."""
+    config = Config.load()
+    config.mode = args.mode
+    config.web_port = args.web_port
+    config.proxy_port = args.proxy_port
+    config.listen_port = args.listen_port
+    config.sanitize()
+    config.save()
+
+    print(f"Config saved: mode={config.mode}, web port={config.web_port}")
+
+    os.environ["FLUORITE_QUIET"] = "1"
+    service = FluoriteService(config, take_lock=False)
+
+    print("Patching Roblox CA bundles…")
+    results = service.patch_trust()
+    failed = 0
+    for entry in results:
+        if entry.get("ok"):
+            print(f"  {_ok('ok')}    {entry['label']}")
+        else:
+            failed += 1
+            print(f"  {_bad('fail')}  {entry['label']}: {entry.get('error') or 'unknown error'}")
+    if results and failed == 0:
+        print(f"Patched {len(results)} bundle(s)")
+    elif not results:
+        print(_dim("No Roblox installations found — you can still use proxy mode."))
+
+    if config.mode == "hosts" and not is_admin():
+        print(_bad("hosts mode needs administrator/root privileges; re-run elevated"))
+        return 1
+
+    from .webui import WebUI
+
+    web = WebUI(service)
+    try:
+        url = web.start()
+    except Exception as exc:
+        service.close()
+        return _die(f"could not start the dashboard: {exc}")
+
+    print("Starting capture…")
+    try:
+        service.start_capture()
+    except ServiceError as exc:
+        service.log.error(str(exc))
+    except Exception as exc:
+        service.log.error(f"could not start capture: {exc}")
+
+    print()
+    print(f"  {_bold('fluorite')} {__version__}")
+    print(f"  dashboard  {_c(url, '36')}")
+    if service.active:
+        port = service.proxy.info()["port"]
+        print(f"  capture    {_ok('running')} ({config.mode} mode, port {port})")
+    else:
+        print(f"  capture    {_dim('stopped')}")
+    print(f"  state      {_dim(str(data_dir()))}")
+    print(f"  stop       Ctrl+C")
+    print(flush=True)
+
+    if not args.no_browser:
+        _open_browser(url)
+
+    try:
+        while True:
+            time.sleep(0.4)
+    except KeyboardInterrupt:
+        print()
+    finally:
+        service.close()
+    return 0
+
+
 def cmd_export(args: argparse.Namespace) -> int:
     config = Config.load()
     payload = _local_store(config).export_payload()
@@ -723,6 +799,172 @@ def cmd_import(args: argparse.Namespace) -> int:
         f"{summary.get('imported_deleted', 0)} removals"
         + (f" ({summary.get('skipped', 0)} skipped)" if summary.get("skipped") else "")
     )
+    return 0
+
+
+def cmd_snapshot(args: argparse.Namespace) -> int:
+    config = Config.load()
+    sub = args.snapshot_cmd
+    if sub == "list":
+        result = _dashboard_api(config, "GET", "/api/snapshots")
+        if result is not None and result[0] == 200:
+            snaps = result[1].get("snapshots", [])
+        else:
+            snaps = _local_store(config).snapshot_list()
+        if not snaps:
+            print(_dim("No snapshots saved."))
+            return 0
+        for s in snaps:
+            print(
+                f"  {s['name']}  "
+                f"{s.get('pins', 0)} pins, {s.get('layers', 0)} layers, "
+                f"{s.get('deleted', 0)} removed"
+            )
+        return 0
+
+    if sub == "save":
+        result = _dashboard_api(config, "POST", "/api/snapshots", {"name": args.name})
+        if result is not None and result[0] == 200:
+            print(f"saved snapshot {args.name}")
+            return 0
+        try:
+            _local_store(config).snapshot_save(args.name)
+            print(f"saved snapshot {args.name}")
+            return 0
+        except FlagError as exc:
+            return _die(str(exc))
+
+    if sub == "load":
+        merge = not args.replace
+        result = _dashboard_api(
+            config, "POST", f"/api/snapshots/{args.name}/load", {"merge": merge}
+        )
+        if result is not None and result[0] == 200:
+            summary = result[1].get("result", {})
+            print(
+                f"loaded snapshot {args.name}: "
+                f"{summary.get('imported_pins', 0)} pins, "
+                f"{summary.get('imported_layers', 0)} layers"
+            )
+            return 0
+        try:
+            summary = _local_store(config).snapshot_load(args.name, merge=merge)
+            print(
+                f"loaded snapshot {args.name}: "
+                f"{summary.get('imported_pins', 0)} pins, "
+                f"{summary.get('imported_layers', 0)} layers"
+            )
+            return 0
+        except FlagError as exc:
+            return _die(str(exc))
+
+    if sub == "rm":
+        result = _dashboard_api(config, "DELETE", f"/api/snapshots/{args.name}")
+        if result is not None and result[0] == 200:
+            if result[1].get("ok"):
+                print(f"deleted snapshot {args.name}")
+                return 0
+            return _die(f"snapshot {args.name} not found")
+        try:
+            ok = _local_store(config).snapshot_delete(args.name)
+            if ok:
+                print(f"deleted snapshot {args.name}")
+                return 0
+            return _die(f"snapshot {args.name} not found")
+        except FlagError as exc:
+            return _die(str(exc))
+
+    return 0
+
+
+def cmd_channels(args: argparse.Namespace) -> int:
+    config = Config.load()
+    if args.channel:
+        result = _dashboard_api(config, "POST", "/api/refresh", {"channel": args.channel}, timeout=45)
+        if result is not None and result[0] == 200:
+            meta = result[1].get("meta", {})
+            count = meta.get("count", 0)
+            age = int(meta.get("age_seconds", 0))
+            print(f"refreshed {args.channel}: {count:,} flags, {age}s old")
+            return 0
+        try:
+            service = FluoriteService(config, take_lock=False)
+            ok = service.refresh_baseline(args.channel)
+            meta = service.upstream.status().get(args.channel, {})
+            count = meta.get("count", 0)
+            age = int(meta.get("age_seconds", 0))
+            print(f"refreshed {args.channel}: {count:,} flags, {age}s old" if ok else f"refresh failed for {args.channel}")
+            return 0
+        except Exception as exc:
+            return _die(str(exc))
+
+    result = _dashboard_api(config, "GET", "/api/channels")
+    if result is not None and result[0] == 200:
+        channels = result[1].get("channels", [])
+    else:
+        try:
+            service = FluoriteService(config, take_lock=False)
+            channel_names = service.store.channels()
+            channels = []
+            for name in channel_names:
+                meta = service.store.baseline_meta(name)
+                channels.append({
+                    "name": name,
+                    "loaded": meta.get("loaded", False),
+                    "count": meta.get("count", 0),
+                    "age_seconds": int(meta.get("age_seconds", 0)),
+                    "fresh": meta.get("fresh", False),
+                })
+        except Exception as exc:
+            return _die(str(exc))
+
+    if not channels:
+        print(_dim("No cached channels."))
+        return 0
+
+    print(f"{'channel':<30} {'loaded':<8} {'flags':<10} {'age':<8} status")
+    for c in channels:
+        name = c.get("name", "?")
+        loaded = _ok("yes") if c.get("loaded") else _dim("no")
+        count = f"{c.get('count', 0):,}"
+        age = f"{c.get('age_seconds', 0)}s"
+        status = "fresh" if c.get("fresh") else "stale"
+        print(f"{name:<30} {loaded:<8} {count:<10} {age:<8} {status}")
+    return 0
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    config = Config.load()
+    if args.key is None:
+        data = config.to_dict()
+        for k in sorted(data):
+            print(f"  {k} = {data[k]}")
+        return 0
+    key = args.key
+    if not hasattr(config, key):
+        return _die(f"unknown config key: {key}")
+    current = getattr(config, key)
+    if args.value is None:
+        print(f"{key} = {current}")
+        return 0
+    # Try to coerce the value to match the current type.
+    new_value: Any = args.value
+    if isinstance(current, bool):
+        new_value = args.value.lower() in ("1", "true", "yes", "on")
+    elif isinstance(current, int):
+        try:
+            new_value = int(args.value)
+        except ValueError:
+            return _die(f"{key} expects an integer, got {args.value!r}")
+    elif isinstance(current, float):
+        try:
+            new_value = float(args.value)
+        except ValueError:
+            return _die(f"{key} expects a number, got {args.value!r}")
+    setattr(config, key, new_value)
+    config.save()
+    print(f"set {key} = {new_value} (was {current})")
+    print(_dim("Restart Fluorite for changes to take effect."))
     return 0
 
 
@@ -789,11 +1031,37 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("trust", help="install the Fluorite CA into Roblox installs / OS store")
     sub.add_parser("untrust", help="remove the Fluorite CA, hosts entry and optionally the stack")
 
+    setup = sub.add_parser("setup", help="one-shot setup: trust, start capture, open dashboard")
+    setup.add_argument("--mode", choices=["hosts", "proxy"], default="proxy",
+                       help="capture mode (default: proxy, no elevation needed)")
+    setup.add_argument("--web-port", type=int, default=8787, help="dashboard port")
+    setup.add_argument("--proxy-port", type=int, default=8899, help="proxy port (proxy mode)")
+    setup.add_argument("--listen-port", type=int, default=443, help="listen port (hosts mode)")
+    setup.add_argument("--no-browser", action="store_true", help="don't open a browser")
+
     export = sub.add_parser("export", help="export pins and layers to JSON ('-' for stdout)")
     export.add_argument("file")
     imp = sub.add_parser("import", help="import pins and layers from JSON ('-' for stdin)")
     imp.add_argument("file")
     imp.add_argument("--replace", action="store_true", help="replace the stack instead of merging")
+
+    snap = sub.add_parser("snapshot", help="save/load/list named stack snapshots")
+    snap_sub = snap.add_subparsers(dest="snapshot_cmd")
+    snap_list = snap_sub.add_parser("list", help="list saved snapshots")
+    snap_save = snap_sub.add_parser("save", help="save current stack as a snapshot")
+    snap_save.add_argument("name", help="snapshot name")
+    snap_load = snap_sub.add_parser("load", help="load a snapshot into the current stack")
+    snap_load.add_argument("name", help="snapshot name")
+    snap_load.add_argument("--replace", action="store_true", help="replace the stack instead of merging")
+    snap_rm = snap_sub.add_parser("rm", help="delete a snapshot")
+    snap_rm.add_argument("name", help="snapshot name")
+
+    channels = sub.add_parser("channels", help="list cached settings channels")
+    channels.add_argument("channel", nargs="?", help="refresh a specific channel")
+
+    config = sub.add_parser("config", help="show or edit the Fluorite config")
+    config.add_argument("key", nargs="?", help="config key to show")
+    config.add_argument("value", nargs="?", help="new value for the key")
 
     return parser
 
@@ -837,10 +1105,18 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_trust(args)
     if command == "untrust":
         return cmd_untrust(args)
+    if command == "setup":
+        return cmd_setup(args)
     if command == "export":
         return cmd_export(args)
     if command == "import":
         return cmd_import(args)
+    if command == "snapshot":
+        return cmd_snapshot(args)
+    if command == "channels":
+        return cmd_channels(args)
+    if command == "config":
+        return cmd_config(args)
     parser.print_help()
     return 2
 

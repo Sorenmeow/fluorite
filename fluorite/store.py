@@ -991,7 +991,11 @@ class FlagStore:
             raise FlagError("import payload must be a JSON object")
         raw_pins = data.get("pins", data.get("overrides", data.get("applicationSettings")))
         if raw_pins is None:
-            raw_pins = {}
+            # No fluorite wrapper keys found: treat the top-level object as a
+            # flat flag map, e.g. {"FFlagExample": "True", "FIntExample": "42"}.
+            # Skip known metadata keys.
+            meta_keys = {"format", "version", "exported_at", "deleted", "layers", "presets"}
+            raw_pins = {k: v for k, v in data.items() if k not in meta_keys}
         if not isinstance(raw_pins, dict):
             raise FlagError("import payload has no pins/overrides object")
         pins: dict[str, Pin] = {}
@@ -1059,3 +1063,59 @@ class FlagStore:
             "imported_layers": len(layers),
             "skipped": skipped,
         }
+
+    # ----------------------------------------------------------- snapshots
+    def _snapshots_dir(self) -> Path:
+        d = self.data_dir / "snapshots"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def snapshot_path(self, name: str) -> Path:
+        safe = "".join(c for c in name if c.isalnum() or c in ("-", "_", "."))
+        if not safe:
+            safe = "snapshot"
+        return self._snapshots_dir() / f"{safe}.json"
+
+    def snapshot_list(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for path in sorted(self._snapshots_dir().glob("*.json")):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                out.append({
+                    "name": path.stem,
+                    "created_at": float(raw.get("created_at", 0) or 0),
+                    "pins": len(raw.get("pins", {})),
+                    "layers": len(raw.get("layers", [])),
+                    "deleted": len(raw.get("deleted", [])),
+                })
+            except Exception:
+                continue
+        return out
+
+    def snapshot_save(self, name: str) -> dict[str, Any]:
+        payload = {
+            "name": name,
+            "created_at": time.time(),
+            "pins": {n: p.to_dict() for n, p in sorted(self.pins.items())},
+            "deleted": sorted(self.deleted),
+            "layers": [layer.to_dict() for layer in self.layers],
+        }
+        path = self.snapshot_path(name)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, path)
+        return payload
+
+    def snapshot_load(self, name: str, merge: bool = True) -> dict[str, Any]:
+        path = self.snapshot_path(name)
+        if not path.exists():
+            raise FlagError(f"snapshot {name!r} does not exist")
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return self.import_payload(raw, merge=merge)
+
+    def snapshot_delete(self, name: str) -> bool:
+        path = self.snapshot_path(name)
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
