@@ -462,10 +462,15 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "flag": service.store.flag_detail(name)})
                 return
             raise LookupError("method not allowed for this endpoint")
-        match = re.fullmatch(r"/api/flags/([^/]+)/(enabled|delete|restore)", path)
+        match = re.fullmatch(r"/api/flags/([^/]+)/(toggle|enabled|delete|restore)", path)
         if match and method == "POST":
             name = unquote(match.group(1))
             action = match.group(2)
+            if action == "toggle":
+                result = service.store.toggle_flag(name)
+                service._emit_event("flag_toggled", {"name": name, "action": result})
+                self._json(200, {"ok": True, "action": result, "flag": service.store.flag_detail(name)})
+                return
             if action == "enabled":
                 service.store.set_pin_enabled(name, bool(body.get("enabled", True)))
                 service._emit_event("pin_toggled", {"name": name, "enabled": bool(body.get("enabled", True))})

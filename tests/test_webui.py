@@ -74,6 +74,7 @@ def test_static_assets_and_security_headers(web):
     html = body.decode("utf-8")
     assert "fluorite" in html.lower()
     assert "/app.js" in html and "/style.css" in html
+    assert 'id="theme-select"' in html and 'id="tab-keybinds"' in html
     assert "Content-Security-Policy" not in headers  # not required, still check basics
     assert headers.get("Cache-Control") == "no-store"
     assert headers.get("X-Content-Type-Options") == "nosniff"
@@ -197,6 +198,17 @@ def test_flags_api_crud_and_pins(web):
     assert status == 200 and data["flag"]["pin_enabled"] is False
     status, data, _ = call(port, "POST", "/api/flags/FFlagExample/enabled", {"enabled": True})
     assert status == 200 and data["flag"]["pin_enabled"] is True
+
+    # Keybind toggle endpoint switches pins and removed baseline flags.
+    status, data, _ = call(port, "POST", "/api/flags/FFlagExample/toggle", {})
+    assert status == 200 and data["action"] == "pin_disabled"
+    assert data["flag"]["pin_enabled"] is False
+    status, data, _ = call(port, "POST", "/api/flags/FFlagExample/toggle", {})
+    assert status == 200 and data["action"] == "pin_enabled" and data["flag"]["pin_enabled"] is True
+    status, data, _ = call(port, "POST", "/api/flags/FIntExample/toggle", {})
+    assert status == 200 and data["action"] == "removed" and data["flag"]["deleted"] is True
+    status, data, _ = call(port, "POST", "/api/flags/FIntExample/toggle", {})
+    assert status == 200 and data["action"] == "restored" and data["flag"]["deleted"] is False
 
     # Filter for pinned flags.
     status, data, _ = call(port, "GET", "/api/flags?filter=pinned")

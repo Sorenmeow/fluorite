@@ -168,15 +168,24 @@ Hosts mode also works on Linux as root (`sudo fluorite run`) when you can edit
 ## The dashboard
 
 A single page at <http://127.0.0.1:8787> in a plain paper-and-ink style, no
-build step or framework:
+build step or framework. Eleven flat color themes are available from the
+header: Light, Dark, Fluorite, Fluorite Dark, Solarized Light, Solarized Dark,
+Nord, Dracula, Gruvbox, Tokyo Night and Catppuccin. The choice is saved in
+the browser.
 
 - **Flags** - live overview of capture, baseline, pins, layers and removals;
   search the full available flag catalog with ranked suggestions, filter by
   all / changed / pinned / layered / disabled / removed, pin or remove a flag,
   and jump to a flag's detail. Typing a valid flag name that is not in the
-  catalog offers to pin it as a custom flag.
+  catalog offers to pin it as a custom flag. Every row has a JSON copy button
+  (`{"FlagName":"value"}`), and **Copy page JSON** copies the visible page as
+  one JSON object.
 - **Layers** - create, edit, reorder, toggle and delete layers; shows the
   effective order.
+- **Keybinds** - record shortcuts that toggle a flag override while the
+  dashboard is focused. A shortcut disables an enabled pin, enables a disabled
+  pin, restores a removed flag, or removes an unpinned baseline flag. Keybinds
+  are saved in the browser and ignored while typing in fields.
 - **Import** - paste or upload `.json` and `.txt` flag data, drop a file onto
   the box, preview the detected format and flag count, then add to pins or a
   new layer (or merge/replace a full stack export).
@@ -272,13 +281,13 @@ pip install -e ".[dev]"
 pytest
 ```
 
-94 tests cover HTTP/1.1 parsing, the stack store and validation, paste/JSON
-import parsing, full-catalog search ranking, hosts block management,
-certificate generation, Roblox bundle patching, upstream fetch and retry
-logic, TLS interception end-to-end (including keep-alive, HEAD,
-`Expect: 100-continue`, chunked bodies, CONNECT tunnels and 502 handling), the
-service lifecycle/doctor/selftest and the dashboard API including preview and
-paste-import endpoints.
+97 tests cover HTTP/1.1 parsing, the stack store and validation, paste/JSON
+import parsing, full-catalog search ranking, flag toggle and keybind API
+behavior, hosts block management, certificate generation, Roblox bundle
+patching, upstream fetch and retry logic, TLS interception end-to-end
+(including keep-alive, HEAD, `Expect: 100-continue`, chunked bodies, CONNECT
+tunnels and 502 handling), the service lifecycle/doctor/selftest and the
+dashboard API including preview and paste-import endpoints.
 
 ## Notes
 

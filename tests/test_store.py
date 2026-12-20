@@ -95,6 +95,27 @@ def test_removing_flags_and_restoring(store):
     store.restore_flag("FFlagExample")
 
 
+def test_toggle_flag_cycles_pins_and_removals(store):
+    # Unpinned baseline flag: first toggle removes it, second restores it.
+    assert store.toggle_flag("FFlagExample") == "removed"
+    assert store.flag_detail("FFlagExample")["deleted"] is True
+    assert "FFlagExample" not in store.effective()
+    assert store.toggle_flag("FFlagExample") == "restored"
+    assert store.flag_detail("FFlagExample")["value"] == "True"
+    assert store.effective()["FFlagExample"] == "True"
+
+    # Pinned flag: toggles the enabled state without losing the value.
+    store.set_pin("FIntExample", 120)
+    assert store.toggle_flag("FIntExample") == "pin_disabled"
+    assert store.flag_detail("FIntExample")["pin_enabled"] is False
+    assert store.effective()["FIntExample"] == "42"
+    assert store.toggle_flag("FIntExample") == "pin_enabled"
+    assert store.flag_detail("FIntExample")["pin_enabled"] is True
+    assert store.effective()["FIntExample"] == "120"
+    with pytest.raises(FlagError):
+        store.toggle_flag("bad-name")
+
+
 def test_reset_clears_pin_and_deletion_but_keeps_layers(store):
     store.create_layer("l1", {"FFlagExample": "False"})
     store.set_pin("FIntExample", "1")

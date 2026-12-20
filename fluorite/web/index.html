@@ -20,14 +20,32 @@
     </div>
 
     <nav class="tabs" role="tablist" aria-label="Dashboard sections">
-      <button class="tab active" data-tab="flags" type="button" role="tab">Flags</button>
+      <button class="tab" data-tab="flags" type="button" role="tab">Flags</button>
       <button class="tab" data-tab="layers" type="button" role="tab">Layers</button>
+      <button class="tab" data-tab="keybinds" type="button" role="tab">Keybinds</button>
       <button class="tab" data-tab="import" type="button" role="tab">Import</button>
       <button class="tab" data-tab="network" type="button" role="tab">Network</button>
       <button class="tab" data-tab="doctor" type="button" role="tab">Doctor</button>
     </nav>
 
     <div class="top-right">
+      <select id="theme-select" class="input theme-select" title="Color theme" aria-label="Color theme">
+        <optgroup label="Built in">
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+          <option value="fluorite">Fluorite</option>
+          <option value="fluorite-dark">Fluorite Dark</option>
+        </optgroup>
+        <optgroup label="Color schemes">
+          <option value="solarized-light">Solarized Light</option>
+          <option value="solarized-dark">Solarized Dark</option>
+          <option value="nord">Nord</option>
+          <option value="dracula">Dracula</option>
+          <option value="gruvbox">Gruvbox</option>
+          <option value="tokyo-night">Tokyo Night</option>
+          <option value="catppuccin">Catppuccin</option>
+        </optgroup>
+      </select>
       <span class="status-pill" id="status-pill">
         <span class="dot" id="status-dot"></span>
         <span class="status-text" id="status-text">connecting</span>
@@ -113,6 +131,7 @@
       <select id="flag-channel" class="input" aria-label="Settings channel"></select>
       <span class="spacer"></span>
       <span class="muted small count-label" id="flag-count"></span>
+      <button class="btn" id="btn-copy-json" type="button" title="Copy the flags on this page as a JSON object">Copy page JSON</button>
       <button class="btn" id="btn-clear-pins" type="button" title="Remove all pinned flags and removals">Clear pins</button>
     </div>
 
@@ -120,7 +139,7 @@
       <div class="table-wrap">
         <table class="flags">
           <thead>
-            <tr><th>Flag</th><th>Value</th><th>Source</th></tr>
+            <tr><th>Flag</th><th>Value</th><th>Source</th><th class="col-copy">Copy</th></tr>
           </thead>
           <tbody id="flag-rows"></tbody>
         </table>
@@ -174,6 +193,46 @@
           </div>
           <button class="btn primary" type="submit">Create layer</button>
         </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Keybinds -->
+  <section class="panel" id="tab-keybinds">
+    <div class="page-head">
+      <div>
+        <h1>Keybinds</h1>
+        <p class="sub">Toggle a flag override from the keyboard while this dashboard is open.</p>
+      </div>
+    </div>
+
+    <div class="keybinds-grid">
+      <div class="card keybind-form-card">
+        <div class="card-head">
+          <h2>Add a keybind</h2>
+          <span class="muted small">one shortcut per flag</span>
+        </div>
+        <form id="keybind-form" class="keybind-form">
+          <label class="field-label" for="kb-flag">Flag name</label>
+          <input class="input mono" id="kb-flag" placeholder="FFlagExample" autocomplete="off" spellcheck="false" maxlength="256" required>
+          <label class="field-label">Shortcut</label>
+          <div class="kb-record-row">
+            <button class="btn" id="kb-record" type="button">Record shortcut</button>
+            <span class="muted small" id="kb-record-hint">Use Ctrl, Alt or Meta plus a key, or F1-F12.</span>
+          </div>
+          <div class="import-actions">
+            <button class="btn primary" id="kb-add" type="submit">Add keybind</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="kb-list-col">
+        <div class="section-head">
+          <h2>Active keybinds</h2>
+          <span class="muted small">ignored while typing in a field</span>
+        </div>
+        <div id="keybind-list" class="keybind-list"></div>
+        <div class="note">Each shortcut toggles the flag override: enabled pins are disabled and vice versa, removed flags are restored, and unpinned baseline flags are removed from the payload. Browser-reserved shortcuts may not be capturable.</div>
       </div>
     </div>
   </section>

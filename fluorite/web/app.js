@@ -27,7 +27,19 @@ const state = {
   importLayerName: '',
   importLayerDesc: '',
   loadingCatalog: false,
+  theme: 'light',
+  flagItems: [],
+  keybinds: [],
+  recording: null,
+  kbPending: null,
 };
+
+const THEME_STORAGE = 'fluorite.theme';
+const KEYBIND_STORAGE = 'fluorite.keybinds.v1';
+const THEMES = new Set([
+  'light', 'dark', 'fluorite', 'fluorite-dark',
+  'solarized-light', 'solarized-dark', 'nord', 'dracula', 'gruvbox', 'tokyo-night', 'catppuccin',
+]);
 
 const IMPORT_EXAMPLE =
   '# Example flags \u2014 replace with your own or paste a JSON map\n' +
@@ -92,6 +104,266 @@ function debounce(fn, ms) {
   };
 }
 
+async function copyText(text, message) {
+  const done = message || 'Copied to clipboard';
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch (err) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'absolute';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      toast(done);
+    } catch (err2) {
+      toast('Could not copy value', true);
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+}
+
+function flagJson(name, value) {
+  return JSON.stringify({ [name]: value === undefined || value === null ? '' : String(value) });
+}
+
+function copyFlagJson(name, value) {
+  return copyText(flagJson(name, value), 'Copied ' + name + ' as JSON');
+}
+
+function copyVisibleJson() {
+  const items = state.flagItems || [];
+  if (!items.length) {
+    toast('No flags on this page to copy', true);
+    return;
+  }
+  const obj = {};
+  items.forEach((item) => {
+    obj[item.name] = item.value === undefined || item.value === null ? '' : String(item.value);
+  });
+  return copyText(JSON.stringify(obj, null, 2), 'Copied ' + items.length + ' flag' + (items.length === 1 ? '' : 's') + ' as JSON');
+}
+
+// ---------------------------------------------------------------- themes
+function loadTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE);
+    if (saved && THEMES.has(saved)) return saved;
+  } catch (err) {
+    // storage can be unavailable in private mode
+  }
+  return 'light';
+}
+
+function applyTheme(theme) {
+  const value = THEMES.has(theme) ? theme : 'light';
+  state.theme = value;
+  document.documentElement.dataset.theme = value;
+  const select = $('#theme-select');
+  if (select) select.value = value;
+  try {
+    localStorage.setItem(THEME_STORAGE, value);
+  } catch (err) {
+    // ignore storage failures
+  }
+}
+
+// ---------------------------------------------------------------- keybinds
+function isModifierKey(key) {
+  return key === 'Control' || key === 'Alt' || key === 'Shift' || key === 'Meta';
+}
+
+function keyLabelFromCode(code, key) {
+  if (!code) return String(key || '');
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+  const labels = {
+    Space: 'Space', ArrowUp: '\u2191', ArrowDown: '\u2193', ArrowLeft: '\u2190', ArrowRight: '\u2192',
+    Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+    Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+    Escape: 'Esc', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete',
+    Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+  };
+  return labels[code] || key || code;
+}
+
+function comboFromEvent(ev) {
+  if (!ev || isModifierKey(ev.key)) return null;
+  const modifiers = [];
+  if (ev.ctrlKey) modifiers.push('Ctrl');
+  if (ev.altKey) modifiers.push('Alt');
+  if (ev.shiftKey) modifiers.push('Shift');
+  if (ev.metaKey) modifiers.push('Meta');
+  const code = ev.code || ev.key;
+  if (!code) return null;
+  const fnKey = /^F([1-9]|1[0-2])$/.test(code);
+  if (!ev.ctrlKey && !ev.altKey && !ev.metaKey && !fnKey) return null;
+  const combo = modifiers.concat(code).join('+');
+  const label = modifiers.concat(keyLabelFromCode(code, ev.key)).join('+');
+  return { combo, label };
+}
+
+function loadKeybinds() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEYBIND_STORAGE) || '[]');
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seenFlags = new Set();
+    const seenCombos = new Set();
+    for (const item of raw) {
+      if (!item || typeof item.combo !== 'string' || typeof item.flag !== 'string') continue;
+      if (!validFlagName(item.flag)) continue;
+      const flagKey = item.flag.toLowerCase();
+      if (seenFlags.has(flagKey) || seenCombos.has(item.combo)) continue;
+      seenFlags.add(flagKey);
+      seenCombos.add(item.combo);
+      out.push({
+        flag: item.flag,
+        combo: item.combo,
+        label: typeof item.label === 'string' && item.label ? item.label : item.combo,
+      });
+      if (out.length >= 64) break;
+    }
+    return out;
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveKeybinds() {
+  try {
+    localStorage.setItem(KEYBIND_STORAGE, JSON.stringify(state.keybinds));
+  } catch (err) {
+    toast('Could not save keybinds in this browser', true);
+  }
+}
+
+function keybindForFlag(flag) {
+  const lowered = String(flag || '').toLowerCase();
+  return state.keybinds.find((item) => item.flag.toLowerCase() === lowered) || null;
+}
+
+function keybindForCombo(combo) {
+  return state.keybinds.find((item) => item.combo === combo) || null;
+}
+
+function addKeybind(flag, combo, label) {
+  const name = String(flag || '').trim();
+  if (!validFlagName(name)) {
+    toast('Flag names must start with a letter and use letters, digits or underscores', true);
+    return false;
+  }
+  if (!combo) {
+    toast('Record a shortcut first', true);
+    return false;
+  }
+  state.keybinds = state.keybinds.filter(
+    (item) => item.flag.toLowerCase() !== name.toLowerCase() && item.combo !== combo
+  );
+  state.keybinds.push({ flag: name, combo, label: label || combo });
+  saveKeybinds();
+  renderKeybinds();
+  if (state.detail && state.detail.name.toLowerCase() === name.toLowerCase()) renderEditor();
+  if (state.tab === 'flags') loadFlags();
+  return true;
+}
+
+function removeKeybind(flag) {
+  const lowered = String(flag || '').toLowerCase();
+  state.keybinds = state.keybinds.filter((item) => item.flag.toLowerCase() !== lowered);
+  saveKeybinds();
+  renderKeybinds();
+  if (state.detail && state.detail.name.toLowerCase() === lowered) renderEditor();
+  if (state.tab === 'flags') loadFlags();
+}
+
+let toggleBusy = false;
+async function toggleFlag(name) {
+  if (toggleBusy) return;
+  toggleBusy = true;
+  try {
+    const data = await api('/api/flags/' + encodeURIComponent(name) + '/toggle', { method: 'POST', body: {} });
+    const messages = {
+      removed: 'turned off (removed from payload)',
+      restored: 'turned on (restored)',
+      pin_disabled: 'override disabled',
+      pin_enabled: 'override enabled',
+    };
+    toast(name + ' ' + (messages[data.action] || 'toggled'));
+    if (state.selected && state.selected.toLowerCase() === name.toLowerCase()) {
+      await openFlag(name);
+    }
+    await refreshStatus();
+    await loadFlags();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    toggleBusy = false;
+  }
+}
+
+function updateKeybindRecorderUi() {
+  const btn = $('#kb-record');
+  const hint = $('#kb-record-hint');
+  if (!btn) return;
+  const recording = !!(state.recording && state.recording.mode === 'form');
+  btn.classList.toggle('recording', recording);
+  btn.textContent = recording ? 'Press shortcut\u2026' : (state.kbPending ? 'Change shortcut' : 'Record shortcut');
+  if (hint) {
+    if (recording) hint.textContent = 'Press a shortcut now, or Esc to cancel.';
+    else if (state.kbPending) hint.textContent = 'Selected: ' + state.kbPending.label;
+    else hint.textContent = 'Use Ctrl, Alt or Meta plus a key, or F1-F12.';
+  }
+}
+
+function startRecording(mode, flag) {
+  state.recording = { mode, flag: flag || null };
+  if (mode === 'form') updateKeybindRecorderUi();
+  if (mode === 'editor' && state.selected) renderEditor();
+}
+
+function cancelRecording() {
+  const rec = state.recording;
+  state.recording = null;
+  if (rec && rec.mode === 'form') {
+    updateKeybindRecorderUi();
+  } else if (rec && rec.mode === 'editor' && state.selected) {
+    renderEditor();
+  }
+}
+
+function renderKeybinds() {
+  const list = $('#keybind-list');
+  if (!list) return;
+  updateKeybindRecorderUi();
+  if (!state.keybinds.length) {
+    list.innerHTML =
+      '<div class="empty-box rich-box">' +
+      '<div class="empty-mark">\u25c7</div>' +
+      '<div class="empty-title">No keybinds yet</div>' +
+      '<p class="muted small">Record a shortcut and flag name here, or bind a flag from its editor on the Flags tab.</p>' +
+      '</div>';
+    return;
+  }
+  list.innerHTML = state.keybinds
+    .map((item, index) =>
+      '<div class="keybind-row" data-kb-index="' + index + '">' +
+      '<kbd>' + esc(item.label) + '</kbd>' +
+      '<span class="keybind-flag">' + esc(item.flag) + '</span>' +
+      '<span class="keybind-actions">' +
+      '<button class="btn small" data-kb-act="toggle" type="button">Toggle now</button>' +
+      '<button class="btn small danger" data-kb-act="remove" type="button">Remove</button>' +
+      '</span></div>'
+    )
+    .join('');
+}
+
 // ---------------------------------------------------------------- tabs
 function switchTab(name) {
   state.tab = name;
@@ -99,6 +371,7 @@ function switchTab(name) {
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
   if (name === 'flags') loadFlags();
   if (name === 'layers') loadLayers();
+  if (name === 'keybinds') renderKeybinds();
   if (name === 'network') {
     updateNetwork();
     pollLogs();
@@ -235,17 +508,18 @@ function renderFlags(data) {
   const tbody = $('#flag-rows');
   const catalog = Number(data.catalog) || 0;
   state.catalog = catalog;
+  state.flagItems = data.items || [];
   if (!data.items.length) {
     if (state.query || state.filter !== 'all') {
       tbody.innerHTML =
-        '<tr><td colspan="3" class="empty-cell"><div class="empty-rich compact">' +
+        '<tr><td colspan="4" class="empty-cell"><div class="empty-rich compact">' +
         '<div class="empty-title">No flags match those filters</div>' +
         '<div class="muted small">Try a different search term or reset the filters to see the whole stack.</div>' +
         '<div class="empty-actions"><button class="btn small" type="button" data-action="clear-filters">Reset filters</button></div>' +
         '</div></td></tr>';
     } else if (!catalog) {
       tbody.innerHTML =
-        '<tr><td colspan="3" class="empty-cell"><div class="empty-rich">' +
+        '<tr><td colspan="4" class="empty-cell"><div class="empty-rich">' +
         '<div class="empty-mark">\u25c7</div>' +
         '<div class="empty-title">No live flags loaded yet</div>' +
         '<div class="muted small">Fluorite builds its catalog from Roblox\u2019s live settings response. Start capture or refresh the baseline, or pin a custom flag by typing its name in the search box above.</div>' +
@@ -261,7 +535,7 @@ function renderFlags(data) {
         '</div></td></tr>';
     } else {
       tbody.innerHTML =
-        '<tr><td colspan="3" class="empty-cell"><div class="empty-rich compact">' +
+        '<tr><td colspan="4" class="empty-cell"><div class="empty-rich compact">' +
         '<div class="empty-title">Nothing in this view</div>' +
         '<div class="muted small">Search the catalog above to pin a flag from the live baseline.</div>' +
         '</div></td></tr>';
@@ -271,11 +545,13 @@ function renderFlags(data) {
       .map((item) => {
         const empty = item.deleted || item.value === '';
         const shown = item.deleted ? '\u2014' : item.value === '' ? '(empty)' : truncate(item.value, 80);
+        const kb = keybindForFlag(item.name);
         return (
           '<tr data-name="' + esc(item.name) + '"' + (item.name === state.selected ? ' class="selected"' : '') + '>' +
           '<td class="f-name">' + esc(item.name) + '</td>' +
           '<td class="f-value' + (empty ? ' empty' : '') + '" title="' + esc(item.value) + '">' + esc(shown) + '</td>' +
-          '<td>' + sourceTag(item) + '</td>' +
+          '<td>' + sourceTag(item) + (kb ? '<kbd class="kb-chip" title="Keybind">' + esc(kb.label) + '</kbd>' : '') + '</td>' +
+          '<td class="f-copy"><button class="btn small" type="button" data-copy-flag="' + esc(item.name) + '" title="Copy as JSON">JSON</button></td>' +
           '</tr>'
         );
       })
@@ -338,12 +614,26 @@ function renderEditor() {
   actions += d.deleted
     ? '<button class="btn" id="ed-restore" type="button">Restore</button>'
     : '<button class="btn danger" id="ed-delete" type="button">Remove</button>';
+  actions += '<button class="btn" id="ed-copy" type="button" title="Copy this flag as JSON">Copy JSON</button>';
   const boolButtons = d.type === 'bool'
     ? '<button class="btn small" id="ed-true" type="button">True</button><button class="btn small" id="ed-false" type="button">False</button>'
     : '';
   const layers = d.layers && d.layers.length
     ? '<div class="flag-layers">In layers: ' + d.layers.map((n) => '<span class="tag layer">' + esc(n) + '</span>').join(' ') + '</div>'
     : '';
+  const kb = keybindForFlag(d.name);
+  const kbRecording = state.recording && state.recording.mode === 'editor' && state.recording.flag === d.name;
+  let keybindBlock = '<div class="editor-keybind"><span class="field-label">Keybind</span>';
+  if (kbRecording) {
+    keybindBlock += '<button class="btn small recording" id="ed-bind" type="button">Press shortcut\u2026</button><span class="muted small">Esc cancels</span>';
+  } else if (kb) {
+    keybindBlock += '<span class="kb-row"><kbd>' + esc(kb.label) + '</kbd>' +
+      '<button class="btn small" id="ed-bind" type="button">Change</button>' +
+      '<button class="btn small" id="ed-unbind" type="button">Remove</button></span>';
+  } else {
+    keybindBlock += '<button class="btn small" id="ed-bind" type="button">Bind shortcut</button>';
+  }
+  keybindBlock += '</div>';
   el.innerHTML =
     '<div class="editor-head"><span class="eyebrow">selected flag</span><button class="close" id="ed-close" type="button" title="Close" aria-label="Close editor">\u00d7</button></div>' +
     '<h3>' + esc(d.name) + '</h3>' +
@@ -356,6 +646,7 @@ function renderEditor() {
     '<label for="ed-value">Pinned value</label>' +
     '<div class="value-row"><input id="ed-value" class="input" value="' + esc(inputValue) + '" spellcheck="false" autocomplete="off">' + boolButtons + '</div>' +
     '<div class="actions">' + actions + '</div>' +
+    keybindBlock +
     '<div class="hint">Pins override layers and the live baseline. Roblox picks the change up on its next settings fetch. Press Enter to save.</div>' +
     layers;
 }
@@ -399,6 +690,16 @@ async function editorAction(action) {
         input.value = action === 'true' ? 'True' : 'False';
         input.focus();
       }
+      return;
+    } else if (action === 'copy') {
+      await copyFlagJson(d.name, d.value);
+      return;
+    } else if (action === 'bind') {
+      startRecording('editor', d.name);
+      return;
+    } else if (action === 'unbind') {
+      removeKeybind(d.name);
+      toast('Keybind removed for ' + d.name);
       return;
     } else if (action === 'close') {
       state.selected = null;
@@ -919,6 +1220,89 @@ function bindEvents() {
   $('#btn-stop').addEventListener('click', () => stopCapture($('#btn-stop')));
   $('#setup-start').addEventListener('click', () => startCapture($('#setup-start')));
   $('#setup-refresh').addEventListener('click', () => refreshBaseline($('#setup-refresh')));
+  $('#theme-select').addEventListener('change', (ev) => applyTheme(ev.target.value));
+
+  // Global keybind handling: recording first, then toggle shortcuts.
+  document.addEventListener('keydown', (ev) => {
+    if (state.recording) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cancelRecording();
+        return;
+      }
+      const pressed = comboFromEvent(ev);
+      if (!pressed) {
+        if (!isModifierKey(ev.key)) {
+          ev.preventDefault();
+          ev.stopPropagation();
+        }
+        return;
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      const rec = state.recording;
+      state.recording = null;
+      if (rec.mode === 'form') {
+        state.kbPending = pressed;
+        updateKeybindRecorderUi();
+      } else if (rec.mode === 'editor') {
+        const ok = addKeybind(rec.flag, pressed.combo, pressed.label);
+        if (ok) toast('Bound ' + pressed.label + ' to ' + rec.flag);
+        renderEditor();
+      }
+      return;
+    }
+    if (ev.repeat) return;
+    const target = ev.target;
+    const tag = (target && target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return;
+    const pressed = comboFromEvent(ev);
+    if (!pressed) return;
+    const bind = keybindForCombo(pressed.combo);
+    if (!bind) return;
+    ev.preventDefault();
+    toggleFlag(bind.flag);
+  }, true);
+
+  $('#keybind-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const flag = $('#kb-flag').value.trim();
+    if (!validFlagName(flag)) {
+      toast('Flag names must start with a letter and use letters, digits or underscores', true);
+      $('#kb-flag').focus();
+      return;
+    }
+    if (!state.kbPending) {
+      toast('Record a shortcut first', true);
+      startRecording('form');
+      return;
+    }
+    if (addKeybind(flag, state.kbPending.combo, state.kbPending.label)) {
+      toast('Bound ' + state.kbPending.label + ' to ' + flag);
+      $('#kb-flag').value = '';
+      state.kbPending = null;
+      updateKeybindRecorderUi();
+    }
+  });
+  $('#kb-record').addEventListener('click', () => {
+    if (state.recording && state.recording.mode === 'form') cancelRecording();
+    else startRecording('form');
+  });
+  $('#keybind-list').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-kb-act]');
+    if (!btn) return;
+    const row = btn.closest('[data-kb-index]');
+    const item = state.keybinds[Number(row && row.dataset.kbIndex)];
+    if (!item) return;
+    if (btn.dataset.kbAct === 'remove') {
+      removeKeybind(item.flag);
+      toast('Removed keybind for ' + item.flag);
+    } else if (btn.dataset.kbAct === 'toggle') {
+      toggleFlag(item.flag);
+    }
+  });
+  $('#btn-copy-json').addEventListener('click', copyVisibleJson);
 
   const loadFlagsDebounced = debounce(() => {
     state.page = 1;
@@ -1014,6 +1398,12 @@ function bindEvents() {
   });
 
   $('#flag-rows').addEventListener('click', async (ev) => {
+    const copyBtn = ev.target.closest('[data-copy-flag]');
+    if (copyBtn) {
+      const item = state.flagItems.find((entry) => entry.name === copyBtn.dataset.copyFlag);
+      await copyFlagJson(copyBtn.dataset.copyFlag, item ? item.value : '');
+      return;
+    }
     const actionBtn = ev.target.closest('[data-action]');
     if (actionBtn) {
       const action = actionBtn.dataset.action;
@@ -1046,6 +1436,9 @@ function bindEvents() {
       'ed-restore': 'restore',
       'ed-true': 'true',
       'ed-false': 'false',
+      'ed-copy': 'copy',
+      'ed-bind': 'bind',
+      'ed-unbind': 'unbind',
       'ed-close': 'close',
     };
     if (map[btn.id]) editorAction(map[btn.id]);
@@ -1202,8 +1595,11 @@ function bindEvents() {
 }
 
 async function init() {
+  state.keybinds = loadKeybinds();
+  applyTheme(loadTheme());
   bindEvents();
   renderImportPreview();
+  renderKeybinds();
   await refreshStatus();
   await loadFlags();
   setInterval(refreshStatus, 2000);

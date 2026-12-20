@@ -594,6 +594,28 @@ class FlagStore:
         self._save_pins_and_deleted()
         return pin
 
+    def toggle_flag(self, name: str) -> str:
+        """Toggle a flag override and return what changed.
+
+        Enabled pins get disabled, disabled pins get enabled, removed flags get
+        restored, and unpinned flags get removed from the payload.
+        """
+        name = normalize_name(name)
+        with self._lock:
+            if name in self.deleted:
+                self.deleted.discard(name)
+                action = "restored"
+            elif name in self.pins:
+                pin = self.pins[name]
+                pin.enabled = not pin.enabled
+                action = "pin_enabled" if pin.enabled else "pin_disabled"
+            else:
+                self.deleted.add(name)
+                action = "removed"
+            self._bump()
+        self._save_pins_and_deleted()
+        return action
+
     def reset_flag(self, name: str) -> None:
         """Remove the pin and un-delete the flag. Layers are untouched."""
         name = normalize_name(name)
