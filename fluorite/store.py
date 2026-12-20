@@ -173,6 +173,125 @@ def format_layer_text(flags: dict[str, str]) -> str:
     )
 
 
+def parse_flag_text(text: str) -> dict[str, str]:
+    """Lenient pasted-text parser: ``NAME = VALUE`` or ``NAME VALUE`` lines."""
+    flags: dict[str, str] = {}
+    for lineno, raw_line in enumerate(str(text).splitlines(), 1):
+        line = raw_line.strip()
+        if not line or line.startswith(("#", "//", ";")):
+            continue
+        if "=" in line:
+            name_text, value_text = line.split("=", 1)
+        else:
+            parts = line.split(None, 1)
+            if len(parts) != 2:
+                raise FlagError(f"line {lineno}: expected NAME = VALUE")
+            name_text, value_text = parts
+        try:
+            name = normalize_name(name_text)
+            flags[name] = normalize_value(name, value_text.strip())
+        except FlagError as exc:
+            raise FlagError(f"line {lineno}: {exc}") from exc
+    return flags
+
+
+STACK_KEYS = ("pins", "overrides", "layers", "presets", "deleted")
+
+
+def parse_import_text(text: str) -> dict[str, Any]:
+    """Parse pasted JSON or text into either a stack payload or a flat flag map.
+
+    Returns ``{"kind": "stack", "payload": {...}}`` for full exports, or
+    ``{"kind": "flags", "flags": {...}, "format": "json"|"text"}`` for flat
+    JSON maps, ``applicationSettings`` / ``flags`` wrappers and line-based text.
+    """
+    raw = str(text or "").lstrip("\ufeff").strip()
+    if not raw:
+        raise FlagError("nothing to import")
+
+    if raw[0] in "{[":
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise FlagError(
+                f"invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}"
+            ) from exc
+        if not isinstance(data, dict):
+            raise FlagError("JSON must be an object of flags or a Fluorite stack")
+        if any(key in data for key in STACK_KEYS):
+            if "pins" in data and data["pins"] is not None and not isinstance(data["pins"], dict):
+                raise FlagError("import payload has no pins/overrides object")
+            if "overrides" in data and data["overrides"] is not None and not isinstance(data["overrides"], dict):
+                raise FlagError("import payload has no pins/overrides object")
+            return {"kind": "stack", "payload": data, "format": "json"}
+
+        raw_flags: Any = data
+        if isinstance(data.get("flags"), dict):
+            raw_flags = data["flags"]
+        elif isinstance(data.get("applicationSettings"), dict):
+            raw_flags = data["applicationSettings"]
+        if not isinstance(raw_flags, dict):
+            raise FlagError("JSON object does not contain flags")
+        flags: dict[str, str] = {}
+        skipped = 0
+        for name, value in raw_flags.items():
+            if not isinstance(name, str) or not FLAG_RE.match(name):
+                skipped += 1
+                continue
+            if isinstance(value, (dict, list)):
+                skipped += 1
+                continue
+            try:
+                flags[name] = normalize_value(name, value)
+            except FlagError as exc:
+                raise FlagError(f"{name}: {exc}") from exc
+        if not flags:
+            raise FlagError("no usable flags found in that JSON")
+        return {"kind": "flags", "flags": flags, "format": "json", "skipped": skipped}
+
+    flags = parse_flag_text(raw)
+    if not flags:
+        raise FlagError("no flags found in that text")
+    return {"kind": "flags", "flags": flags, "format": "text", "skipped": 0}
+
+
+def inspect_import_text(text: str) -> dict[str, Any]:
+    """Return a small, JSON-safe preview of what a paste would import."""
+    parsed = parse_import_text(text)
+    if parsed["kind"] == "stack":
+        data = parsed["payload"]
+        raw_pins = data.get("pins", data.get("overrides"))
+        pins = len(raw_pins) if isinstance(raw_pins, dict) else 0
+        raw_layers = data.get("layers")
+        layer_names: list[str] = []
+        if isinstance(raw_layers, list):
+            for entry in raw_layers:
+                if isinstance(entry, dict) and str(entry.get("name") or "").strip():
+                    layer_names.append(str(entry["name"]).strip()[:80])
+        presets = data.get("presets")
+        if isinstance(presets, dict):
+            layer_names.extend(str(name).strip()[:80] for name in presets if str(name).strip())
+        deleted = data.get("deleted")
+        deleted_count = len(deleted) if isinstance(deleted, list) else 0
+        return {
+            "kind": "stack",
+            "format": "json",
+            "pins": pins,
+            "layers": len(layer_names),
+            "layer_names": layer_names[:8],
+            "deleted": deleted_count,
+        }
+    flags = parsed["flags"]
+    sample = [{"name": name, "value": flags[name]} for name in list(flags)[:6]]
+    return {
+        "kind": "flags",
+        "format": parsed["format"],
+        "count": len(flags),
+        "skipped": parsed.get("skipped", 0),
+        "sample": sample,
+    }
+
+
 def _new_layer_id() -> str:
     return "l_" + secrets.token_hex(4)
 
@@ -751,8 +870,95 @@ class FlagStore:
             "pages": max(1, (total + per_page - 1) // per_page),
             "channel": key,
             "channels": self.channels(),
+            "catalog": len(baseline),
             "revision": self.revision,
         }
+
+    def search_catalog(
+        self, key: str = DEFAULT_CHANNEL, query: str = "", limit: int = 12
+    ) -> dict[str, Any]:
+        """Search the live baseline catalog for fast flag-name suggestions."""
+        baseline = self.baseline(key)
+        query = str(query or "").strip()
+        limit = max(1, min(50, int(limit or 12)))
+        if not query:
+            return {
+                "query": "",
+                "catalog": len(baseline),
+                "total": 0,
+                "items": [],
+                "channel": key,
+            }
+        needle = query.lower()
+        ranked: list[tuple[int, int, str, str]] = []
+        for name in baseline:
+            lowered = name.lower()
+            if lowered == needle:
+                rank = 0
+            elif lowered.startswith(needle):
+                rank = 1
+            elif needle in lowered:
+                rank = 2
+            else:
+                continue
+            ranked.append((rank, len(name), lowered, name))
+        ranked.sort()
+        return {
+            "query": query,
+            "catalog": len(baseline),
+            "total": len(ranked),
+            "items": [self._describe(name, baseline) for _, _, _, name in ranked[:limit]],
+            "channel": key,
+        }
+
+    def import_flags(
+        self,
+        flags: dict[str, Any],
+        target: str = "pins",
+        layer_name: str = "",
+        layer_description: str = "",
+    ) -> dict[str, Any]:
+        """Import a flat flag map either as pins or as a new layer."""
+        if target not in ("pins", "layer"):
+            raise FlagError("target must be 'pins' or 'layer'")
+        cleaned: dict[str, str] = {}
+        skipped = 0
+        for fname, fvalue in flags.items():
+            if not isinstance(fname, str) or not FLAG_RE.match(fname):
+                skipped += 1
+                continue
+            try:
+                value = normalize_value(fname, fvalue)
+            except FlagError as exc:
+                raise FlagError(f"{fname}: {exc}") from exc
+            if (
+                fname == self.config.dynamic_reload_flag
+                and self.config.auto_dynamic_reload
+            ):
+                skipped += 1
+                continue
+            cleaned[fname] = value
+        if not cleaned:
+            raise FlagError("no usable flags to import")
+        if target == "layer":
+            layer = self.create_layer(
+                layer_name,
+                flags=cleaned,
+                description=layer_description,
+            )
+            return {
+                "imported": len(cleaned),
+                "skipped": skipped,
+                "target": "layer",
+                "layer": layer.summary(),
+            }
+        with self._lock:
+            for name, value in cleaned.items():
+                self.pins[name] = Pin(value=value, enabled=True)
+                self.deleted.discard(name)
+            self._bump()
+        self._save_pins_and_deleted()
+        return {"imported": len(cleaned), "skipped": skipped, "target": "pins"}
 
     def stats(self) -> dict[str, Any]:
         with self._lock:

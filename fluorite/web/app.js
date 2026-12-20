@@ -17,7 +17,23 @@ const state = {
   editingLayer: null,
   status: null,
   logCursor: 0,
+  catalog: 0,
+  suggestions: [],
+  suggestIndex: -1,
+  importPreview: null,
+  importError: '',
+  importSeq: 0,
+  importTarget: 'pins',
+  importLayerName: '',
+  importLayerDesc: '',
+  loadingCatalog: false,
 };
+
+const IMPORT_EXAMPLE =
+  '# Example flags \u2014 replace with your own or paste a JSON map\n' +
+  'FFlagExample = True\n' +
+  'DFIntExample = 120\n' +
+  'FStringExample = hello\n';
 
 function esc(value) {
   return String(value === null || value === undefined ? '' : value)
@@ -48,7 +64,7 @@ function toast(message, isError = false) {
   el.classList.toggle('err', !!isError);
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
 async function api(path, options = {}) {
@@ -91,6 +107,57 @@ function switchTab(name) {
 }
 
 // ---------------------------------------------------------------- status
+function renderOverview() {
+  const s = state.status;
+  if (!s) return;
+  const store = s.store || {};
+  const meta = (s.upstream && (s.upstream[state.channel] || s.upstream.PCDesktopClient)) || {};
+  const loaded = !!meta.loaded;
+  const count = Number(meta.count) || 0;
+
+  const capture = $('#ov-capture');
+  if (capture) {
+    capture.textContent = s.active ? (s.mode === 'hosts' ? 'hosts active' : 'proxy active') : 'stopped';
+    $('#ov-capture-sub').textContent = s.active
+      ? (s.proxy.host || '127.0.0.1') + ':' + (s.proxy.port || '\u2014')
+      : (s.mode || 'hosts') + ' mode configured';
+    const baseline = $('#ov-baseline');
+    baseline.textContent = count.toLocaleString() + ' flag' + (count === 1 ? '' : 's');
+    $('#ov-baseline-sub').textContent = loaded
+      ? Math.round(meta.age_seconds || 0) + 's old' + (meta.fresh === false ? ' \u00b7 stale' : '')
+      : 'not loaded yet';
+    $('#ov-pins').textContent = Number(store.pins || 0).toLocaleString();
+    $('#ov-pins-sub').textContent = Number(store.pins_enabled || 0).toLocaleString() + ' enabled';
+    $('#ov-layers').textContent = Number(store.layers || 0).toLocaleString();
+    $('#ov-layers-sub').textContent = Number(store.layers_enabled || 0).toLocaleString() + ' enabled \u00b7 ' +
+      Number(store.layer_flags || 0).toLocaleString() + ' flags';
+    $('#ov-removed').textContent = Number(store.deleted || 0).toLocaleString();
+    $('#ov-removed-sub').textContent = Number(store.deleted || 0) ? 'left out of payload' : 'nothing removed';
+  }
+
+  const banner = $('#setup-banner');
+  if (banner) {
+    const show = !loaded || !count;
+    banner.classList.toggle('hidden', !show);
+    if (show) {
+      const startBtn = $('#setup-start');
+      if (startBtn) {
+        startBtn.disabled = !!s.active;
+        startBtn.textContent = s.active ? 'Capture running' : 'Start capture';
+      }
+      if (s.active) {
+        $('#setup-title').textContent = 'Fetching live flag catalog';
+        $('#setup-text').textContent = meta.last_error
+          ? 'Last refresh failed: ' + meta.last_error + '. Click Refresh baseline to retry.'
+          : 'Fluorite is fetching Roblox\u2019s current settings list. It will appear here once loaded.';
+      } else {
+        $('#setup-title').textContent = 'Load the live flag catalog';
+        $('#setup-text').textContent = 'Start capture to fetch Roblox\u2019s current settings list, or paste a flag list and start right away.';
+      }
+    }
+  }
+}
+
 async function refreshStatus() {
   try {
     const status = await api('/api/status');
@@ -104,10 +171,41 @@ async function refreshStatus() {
       : 'stopped';
     $('#btn-start').disabled = !!status.active;
     $('#btn-stop').disabled = !status.active;
+    renderOverview();
+    const meta = status.upstream && status.upstream[state.channel];
+    const nowCount = meta && meta.loaded ? Number(meta.count) || 0 : 0;
+    if (nowCount && state.catalog !== nowCount && !state.loadingCatalog) {
+      loadFlags();
+    }
     if (state.tab === 'network') updateNetwork();
   } catch (err) {
     $('#status-dot').classList.add('err');
-    $('#status-text').textContent = 'dashboard disconnected';
+    $('#status-text').textContent = 'disconnected';
+  }
+}
+
+async function startCapture(button) {
+  if (button) button.disabled = true;
+  try {
+    await api('/api/capture/start', { method: 'POST', body: {} });
+    toast('Capture started');
+    await refreshStatus();
+  } catch (err) {
+    toast(err.message, true);
+    if (button) button.disabled = false;
+    await refreshStatus();
+  }
+}
+
+async function stopCapture(button) {
+  if (button) button.disabled = true;
+  try {
+    await api('/api/capture/stop', { method: 'POST', body: {} });
+    toast('Capture stopped');
+    await refreshStatus();
+  } catch (err) {
+    toast(err.message, true);
+    await refreshStatus();
   }
 }
 
@@ -135,8 +233,39 @@ function renderChannelSelect(channels) {
 
 function renderFlags(data) {
   const tbody = $('#flag-rows');
+  const catalog = Number(data.catalog) || 0;
+  state.catalog = catalog;
   if (!data.items.length) {
-    tbody.innerHTML = '<tr><td colspan="3" class="muted" style="padding:18px;text-align:center">No flags match.</td></tr>';
+    if (state.query || state.filter !== 'all') {
+      tbody.innerHTML =
+        '<tr><td colspan="3" class="empty-cell"><div class="empty-rich compact">' +
+        '<div class="empty-title">No flags match those filters</div>' +
+        '<div class="muted small">Try a different search term or reset the filters to see the whole stack.</div>' +
+        '<div class="empty-actions"><button class="btn small" type="button" data-action="clear-filters">Reset filters</button></div>' +
+        '</div></td></tr>';
+    } else if (!catalog) {
+      tbody.innerHTML =
+        '<tr><td colspan="3" class="empty-cell"><div class="empty-rich">' +
+        '<div class="empty-mark">\u25c7</div>' +
+        '<div class="empty-title">No live flags loaded yet</div>' +
+        '<div class="muted small">Fluorite builds its catalog from Roblox\u2019s live settings response. Start capture or refresh the baseline, or pin a custom flag by typing its name in the search box above.</div>' +
+        '<div class="empty-actions">' +
+        '<button class="btn primary small" type="button" data-action="start-capture">Start capture</button>' +
+        '<button class="btn small" type="button" data-action="refresh-baseline">Refresh baseline</button>' +
+        '<button class="btn small" type="button" data-goto="import">Paste / upload flags</button>' +
+        '<button class="btn small" type="button" data-action="focus-search">Pin a custom flag</button>' +
+        '</div>' +
+        '<div class="empty-steps">' +
+        '<span><b>1</b> Capture</span><span><b>2</b> Edit flags</span><span><b>3</b> Restart Roblox</span>' +
+        '</div>' +
+        '</div></td></tr>';
+    } else {
+      tbody.innerHTML =
+        '<tr><td colspan="3" class="empty-cell"><div class="empty-rich compact">' +
+        '<div class="empty-title">Nothing in this view</div>' +
+        '<div class="muted small">Search the catalog above to pin a flag from the live baseline.</div>' +
+        '</div></td></tr>';
+    }
   } else {
     tbody.innerHTML = data.items
       .map((item) => {
@@ -152,10 +281,11 @@ function renderFlags(data) {
       })
       .join('');
   }
-  $('#flag-count').textContent = data.total.toLocaleString() + ' flags';
+  $('#flag-count').textContent = data.total.toLocaleString() + (catalog ? ' of ' + catalog.toLocaleString() : '') + ' flags';
   $('#page-label').textContent = 'page ' + data.page + ' of ' + data.pages;
   $('#page-prev').disabled = data.page <= 1;
   $('#page-next').disabled = data.page >= data.pages;
+  renderOverview();
 }
 
 async function loadFlags() {
@@ -166,17 +296,21 @@ async function loadFlags() {
     per_page: String(state.perPage),
     channel: state.channel,
   });
+  state.loadingCatalog = true;
   try {
     const data = await api('/api/flags?' + params.toString());
     state.pages = data.pages;
     if (data.page > data.pages) {
       state.page = data.pages;
+      state.loadingCatalog = false;
       return loadFlags();
     }
     renderChannelSelect(data.channels);
     renderFlags(data);
   } catch (err) {
     toast(err.message, true);
+  } finally {
+    state.loadingCatalog = false;
   }
 }
 
@@ -184,10 +318,17 @@ function renderEditor() {
   const el = $('#editor');
   const d = state.detail;
   if (!d) {
-    el.innerHTML = '<div class="editor-empty muted small">Select a flag to edit it.</div>';
+    el.innerHTML =
+      '<div class="editor-empty">' +
+      '<div class="empty-mark">\u25c7</div>' +
+      '<div class="empty-title">No flag selected</div>' +
+      '<div class="muted small">Pick a row or search the catalog to pin a value.</div>' +
+      '</div>';
     return;
   }
-  const baseline = d.in_baseline ? '<code>' + esc(truncate(d.baseline, 160)) + '</code>' : '<span class="muted">not in baseline</span>';
+  const baseline = d.in_baseline
+    ? '<strong><code>' + esc(truncate(d.baseline, 80)) + '</code></strong>'
+    : '<strong class="muted">not in baseline</strong>';
   const inputValue = d.pin ? d.value : (d.deleted ? '' : d.value);
   let actions = '<button class="btn primary" id="ed-save" type="button">Pin value</button>';
   if (d.pin) {
@@ -196,21 +337,26 @@ function renderEditor() {
   }
   actions += d.deleted
     ? '<button class="btn" id="ed-restore" type="button">Restore</button>'
-    : '<button class="btn danger" id="ed-delete" type="button">Remove from payload</button>';
+    : '<button class="btn danger" id="ed-delete" type="button">Remove</button>';
   const boolButtons = d.type === 'bool'
     ? '<button class="btn small" id="ed-true" type="button">True</button><button class="btn small" id="ed-false" type="button">False</button>'
     : '';
   const layers = d.layers && d.layers.length
-    ? '<div class="flag-layers">in layers: ' + d.layers.map((n) => '<span class="tag layer">' + esc(n) + '</span>').join(' ') + '</div>'
+    ? '<div class="flag-layers">In layers: ' + d.layers.map((n) => '<span class="tag layer">' + esc(n) + '</span>').join(' ') + '</div>'
     : '';
   el.innerHTML =
-    '<button class="close" id="ed-close" type="button" title="Close">\u00d7</button>' +
+    '<div class="editor-head"><span class="eyebrow">selected flag</span><button class="close" id="ed-close" type="button" title="Close" aria-label="Close editor">\u00d7</button></div>' +
     '<h3>' + esc(d.name) + '</h3>' +
-    '<div class="meta">baseline: ' + baseline + '<br>type: ' + esc(d.type) + ' \u00b7 value from: ' + esc(d.source) + '</div>' +
+    '<div class="editor-tags">' + sourceTag(d) + '</div>' +
+    '<div class="meta-grid">' +
+    '<div><span>type</span><strong>' + esc(d.type) + '</strong></div>' +
+    '<div><span>effective</span><strong>' + esc(d.deleted ? 'removed' : (d.value === '' ? '(empty)' : truncate(d.value, 40))) + '</strong></div>' +
+    '<div style="grid-column:1/-1"><span>baseline</span>' + baseline + '</div>' +
+    '</div>' +
     '<label for="ed-value">Pinned value</label>' +
     '<div class="value-row"><input id="ed-value" class="input" value="' + esc(inputValue) + '" spellcheck="false" autocomplete="off">' + boolButtons + '</div>' +
     '<div class="actions">' + actions + '</div>' +
-    '<div class="hint">Pins override layers and the live baseline. Roblox picks the change up on its next settings fetch.</div>' +
+    '<div class="hint">Pins override layers and the live baseline. Roblox picks the change up on its next settings fetch. Press Enter to save.</div>' +
     layers;
 }
 
@@ -268,6 +414,114 @@ async function editorAction(action) {
   }
 }
 
+// ---------------------------------------------------------- catalog search
+function validFlagName(name) {
+  return /^[A-Za-z][A-Za-z0-9_]{0,255}$/.test(String(name || '').trim());
+}
+
+function closeSearchPop() {
+  const pop = $('#search-pop');
+  if (pop) pop.classList.add('hidden');
+  state.suggestions = [];
+  state.suggestIndex = -1;
+}
+
+let catalogSeq = 0;
+async function fetchCatalogSuggestions() {
+  const query = state.query.trim();
+  if (!query) {
+    catalogSeq += 1;
+    closeSearchPop();
+    return;
+  }
+  const seq = ++catalogSeq;
+  try {
+    const data = await api(
+      '/api/fflags?query=' + encodeURIComponent(query) +
+      '&channel=' + encodeURIComponent(state.channel) + '&limit=12'
+    );
+    if (seq !== catalogSeq) return;
+    renderSearchPop(data);
+  } catch (err) {
+    if (seq === catalogSeq) closeSearchPop();
+  }
+}
+
+function renderSearchPop(data) {
+  const pop = $('#search-pop');
+  state.catalog = Number(data.catalog) || 0;
+  state.suggestions = [];
+  state.suggestIndex = -1;
+  const query = String(data.query || '').trim();
+  let html = '<div class="sp-head"><span>Flag catalog</span><span>' + state.catalog.toLocaleString() + ' available</span></div>';
+  if (!state.catalog) {
+    html +=
+      '<div class="sp-empty">No baseline catalog is loaded yet. Refresh it to search every available flag' +
+      (validFlagName(query) ? ', or pin the name you typed as a custom flag below.' : '.') + '</div>';
+    if (validFlagName(query)) {
+      const idx = state.suggestions.length;
+      state.suggestions.push({ name: query, custom: true });
+      html +=
+        '<button class="sp-item sp-custom" type="button" role="option" data-idx="' + idx + '" data-name="' + esc(query) + '">' +
+        '<span class="sp-name">Pin custom flag: ' + esc(query) + '</span>' +
+        '<span class="sp-meta"><span class="sp-type">new</span></span></button>';
+    }
+    html +=
+      '<div class="sp-foot"><span>Uses the live Roblox settings list</span><button class="btn small" type="button" data-sp-refresh>Refresh catalog</button></div>';
+    pop.innerHTML = html;
+    pop.classList.remove('hidden');
+    return;
+  }
+  const items = data.items || [];
+  const exact = items.some((i) => i.name.toLowerCase() === query.toLowerCase());
+  items.forEach((item) => {
+    const idx = state.suggestions.length;
+    state.suggestions.push({ name: item.name, custom: false });
+    const shown = item.deleted ? 'removed' : item.value === '' ? '(empty)' : truncate(item.value, 26);
+    html +=
+      '<button class="sp-item" type="button" role="option" data-idx="' + idx + '" data-name="' + esc(item.name) + '">' +
+      '<span class="sp-name">' + esc(item.name) + '</span>' +
+      '<span class="sp-meta"><span class="sp-type">' + esc(item.type) + '</span><span class="sp-val">' + esc(shown) + '</span></span>' +
+      '</button>';
+  });
+  if (validFlagName(query) && !exact) {
+    const idx = state.suggestions.length;
+    state.suggestions.push({ name: query, custom: true });
+    html +=
+      '<button class="sp-item sp-custom" type="button" role="option" data-idx="' + idx + '" data-name="' + esc(query) + '">' +
+      '<span class="sp-name">Pin custom flag: ' + esc(query) + '</span>' +
+      '<span class="sp-meta"><span class="sp-type">new</span></span></button>';
+  }
+  if (!items.length) {
+    html += '<div class="sp-empty">No catalog flags match \u201c' + esc(query) + '\u201d.</div>';
+  }
+  const count = Number(data.total) || 0;
+  const summary = count > items.length
+    ? 'showing ' + items.length + ' of ' + count.toLocaleString() + ' matches'
+    : count.toLocaleString() + ' match' + (count === 1 ? '' : 'es');
+  html +=
+    '<div class="sp-foot"><span>' + summary + ' \u00b7 click or Enter to edit</span><span>\u2191\u2193 navigate</span></div>';
+  pop.innerHTML = html;
+  pop.classList.remove('hidden');
+}
+
+function highlightSuggestion(delta) {
+  if (!state.suggestions.length) return;
+  const total = state.suggestions.length;
+  state.suggestIndex = (state.suggestIndex + delta + total) % total;
+  $$('#search-pop .sp-item').forEach((el, index) => {
+    el.classList.toggle('active', index === state.suggestIndex);
+    if (index === state.suggestIndex) el.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function chooseSuggestion(index) {
+  const item = state.suggestions[index];
+  if (!item) return;
+  closeSearchPop();
+  openFlag(item.name);
+}
+
 // ---------------------------------------------------------------- layers
 function formatFlags(flags) {
   return Object.keys(flags || {})
@@ -289,7 +543,15 @@ async function loadLayers() {
 function renderLayers() {
   const list = $('#layer-list');
   if (!state.layers.length) {
-    list.innerHTML = '<div class="empty-box">No layers yet. Create one below.</div>';
+    list.innerHTML =
+      '<div class="empty-box rich-box">' +
+      '<div class="empty-mark">\u25c7</div>' +
+      '<div class="empty-title">No layers yet</div>' +
+      '<p class="muted small">Layers are named bundles such as <code>fps</code> or <code>lighting</code>. Toggle them on and off to compare setups; later layers win and pins always beat layers.</p>' +
+      '<div class="empty-actions">' +
+      '<button class="btn primary small" type="button" data-layer-focus>Create a layer</button>' +
+      '<button class="btn small" type="button" data-goto="import">Paste flags into a layer</button>' +
+      '</div></div>';
     return;
   }
   list.innerHTML = state.layers
@@ -304,9 +566,10 @@ function renderLayers() {
       return (
         '<div class="layer' + (layer.enabled ? '' : ' off') + '" data-id="' + esc(layer.id) + '">' +
         '<div class="layer-top">' +
-        '<label class="check"><input type="checkbox" class="layer-toggle"' + (layer.enabled ? ' checked' : '') + '></label>' +
+        '<label class="check"><input type="checkbox" class="layer-toggle"' + (layer.enabled ? ' checked' : '') + ' aria-label="Enable layer"></label>' +
+        '<span class="layer-index">' + String(index + 1).padStart(2, '0') + '</span>' +
         '<span class="layer-name">' + esc(layer.name) + '</span>' +
-        '<span class="muted small">' + layer.count + ' flag' + (layer.count === 1 ? '' : 's') + '</span>' +
+        '<span class="layer-count">' + layer.count + ' flag' + (layer.count === 1 ? '' : 's') + '</span>' +
         (layer.description ? '<span class="layer-desc">\u2014 ' + esc(layer.description) + '</span>' : '') +
         '<span class="layer-actions">' +
         '<button class="btn small" data-act="up" type="button"' + (index === 0 ? ' disabled' : '') + '>Up</button>' +
@@ -345,6 +608,199 @@ async function layerAction(layerEl, act) {
   } catch (err) {
     toast(err.message, true);
   }
+}
+
+// ---------------------------------------------------------------- import
+function renderImportPreview() {
+  const box = $('#import-preview');
+  const kind = $('#import-kind');
+  if (state.importError) {
+    kind.textContent = '';
+    box.innerHTML = '<div class="preview-error">' + esc(state.importError) + '</div>';
+    return;
+  }
+  const preview = state.importPreview;
+  if (!preview) {
+    kind.textContent = '';
+    box.innerHTML =
+      '<div class="import-empty">' +
+      '<div class="empty-mark">\u25c7</div>' +
+      '<div class="empty-title">Nothing pasted yet</div>' +
+      '<div class="muted small">Paste flags, drop a .json or .txt file, or press <b>Load example</b> to see how the preview works.</div>' +
+      '</div>';
+    return;
+  }
+  if (preview.kind === 'stack') {
+    kind.textContent = 'stack export';
+    const layerNames = preview.layer_names || [];
+    const layerRows = layerNames.length
+      ? '<div class="preview-samples">' + layerNames.map((n) =>
+          '<div class="sample-row"><span class="sample-name">' + esc(n) + '</span><span class="sample-val">layer</span></div>'
+        ).join('') + '</div>'
+      : '';
+    box.innerHTML =
+      '<div class="preview-block">' +
+      '<div class="preview-kicker">Detected</div>' +
+      '<div class="preview-title">Fluorite stack export</div>' +
+      '<div class="preview-grid">' +
+      '<div class="preview-stat"><div class="n">' + preview.pins + '</div><div class="l">pins</div></div>' +
+      '<div class="preview-stat"><div class="n">' + preview.layers + '</div><div class="l">layers</div></div>' +
+      '<div class="preview-stat"><div class="n">' + preview.deleted + '</div><div class="l">removed</div></div>' +
+      '</div>' +
+      layerRows +
+      '<div class="import-options">' +
+      '<div class="opt-title">Destination</div>' +
+      '<label class="check small"><input type="checkbox" id="import-replace"> Replace the current stack instead of merging</label>' +
+      '<div class="import-actions"><button class="btn primary" id="import-run" type="button">Import stack</button></div>' +
+      '</div></div>';
+    return;
+  }
+  kind.textContent = (preview.format || 'text') + ' flags';
+  const sample = preview.sample || [];
+  const sampleRows = sample.length
+    ? '<div class="preview-samples">' + sample.map((row) =>
+        '<div class="sample-row"><span class="sample-name">' + esc(row.name) + '</span><span class="sample-val">' + esc(row.value === '' ? '(empty)' : truncate(row.value, 28)) + '</span></div>'
+      ).join('') +
+      (preview.count > sample.length
+        ? '<div class="sample-row"><span class="muted">\u2026 and ' + (preview.count - sample.length) + ' more</span></div>'
+        : '') + '</div>'
+    : '';
+  const skipped = preview.skipped
+    ? '<div class="preview-warn">' + preview.skipped + ' entr' + (preview.skipped === 1 ? 'y was' : 'ies were') + ' skipped because they are not valid flags.</div>'
+    : '';
+  const showLayer = state.importTarget === 'layer';
+  box.innerHTML =
+    '<div class="preview-block">' +
+    '<div class="preview-kicker">Detected</div>' +
+    '<div class="preview-title">' + preview.count.toLocaleString() + ' flag' + (preview.count === 1 ? '' : 's') + '</div>' +
+    '<div class="preview-grid" style="grid-template-columns:1fr">' +
+    '<div class="preview-stat"><div class="n">' + preview.count.toLocaleString() + '</div><div class="l">usable flags ready to import</div></div>' +
+    '</div>' +
+    sampleRows + skipped +
+    '<div class="import-options">' +
+    '<div class="opt-title">Add to</div>' +
+    '<div class="radio-row">' +
+    '<label class="radio-card"><input type="radio" name="import-target" value="pins"' + (showLayer ? '' : ' checked') + '> Pins</label>' +
+    '<label class="radio-card"><input type="radio" name="import-target" value="layer"' + (showLayer ? ' checked' : '') + '> New layer</label>' +
+    '</div>' +
+    '<div class="layer-fields' + (showLayer ? '' : ' hidden') + '" id="import-layer-fields">' +
+    '<label class="field-label" for="import-layer-name">Layer name</label>' +
+    '<input class="input" id="import-layer-name" maxlength="80" placeholder="e.g. pasted bundle" value="' + esc(state.importLayerName) + '">' +
+    '<label class="field-label" for="import-layer-desc">Description <span class="muted">optional</span></label>' +
+    '<input class="input" id="import-layer-desc" maxlength="500" placeholder="what this bundle is for" value="' + esc(state.importLayerDesc) + '">' +
+    '</div>' +
+    '<div class="import-actions"><button class="btn primary" id="import-run" type="button">Import flags</button></div>' +
+    '</div></div>';
+}
+
+async function previewImport() {
+  const text = $('#import-text').value;
+  const seq = ++state.importSeq;
+  if (!text.trim()) {
+    state.importPreview = null;
+    state.importError = '';
+    renderImportPreview();
+    return;
+  }
+  state.importError = '';
+  $('#import-preview').innerHTML = '<div class="preview-loading">Reading paste\u2026</div>';
+  try {
+    const data = await api('/api/import/preview', { method: 'POST', body: { text } });
+    if (seq !== state.importSeq) return;
+    state.importPreview = data;
+    state.importError = '';
+  } catch (err) {
+    if (seq !== state.importSeq) return;
+    state.importPreview = null;
+    state.importError = err.message;
+  }
+  renderImportPreview();
+}
+
+async function runImport() {
+  const text = $('#import-text').value;
+  if (!text.trim() || !state.importPreview) return;
+  const preview = state.importPreview;
+  const body = { text };
+  if (preview.kind === 'stack') {
+    body.replace = !!($('#import-replace') && $('#import-replace').checked);
+  } else {
+    body.target = state.importTarget;
+    if (state.importTarget === 'layer') {
+      body.layer_name = ($('#import-layer-name') ? $('#import-layer-name').value : '').trim();
+      body.layer_description = ($('#import-layer-desc') ? $('#import-layer-desc').value : '').trim();
+      if (!body.layer_name) {
+        toast('Layer name is required', true);
+        if ($('#import-layer-name')) $('#import-layer-name').focus();
+        return;
+      }
+    }
+  }
+  const btn = $('#import-run');
+  if (btn) btn.disabled = true;
+  try {
+    const result = await api('/api/import/paste', { method: 'POST', body });
+    if (result.kind === 'stack') {
+      toast('Imported ' + result.imported_pins + ' pins and ' + result.imported_layers + ' layers');
+    } else if (result.target === 'layer') {
+      toast('Imported ' + result.imported + ' flags into \u201c' + result.layer.name + '\u201d');
+    } else {
+      toast('Imported ' + result.imported + ' flags as pins');
+    }
+    state.selected = null;
+    state.detail = null;
+    state.page = 1;
+    state.importTarget = 'pins';
+    state.importLayerName = '';
+    state.importLayerDesc = '';
+    renderEditor();
+    $('#import-text').value = '';
+    state.importPreview = null;
+    state.importError = '';
+    state.importSeq += 1;
+    const fileInput = $('#import-file');
+    if (fileInput) fileInput.value = '';
+    $('#import-file-name').textContent = '';
+    renderImportPreview();
+    await refreshStatus();
+    await loadFlags();
+    if (state.tab === 'layers') await loadLayers();
+  } catch (err) {
+    toast(err.message, true);
+    if (btn) btn.disabled = false;
+  }
+}
+
+function loadImportFile(file) {
+  if (!file) return;
+  const name = String(file.name || '');
+  if (file.size > 2 * 1024 * 1024 - 2048) {
+    toast('That file is too large (2 MB max)', true);
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    $('#import-text').value = String(reader.result || '');
+    $('#import-file-name').textContent = name;
+    state.importTarget = 'pins';
+    previewImport();
+  };
+  reader.onerror = () => toast('Could not read that file', true);
+  reader.readAsText(file);
+}
+
+function clearImport() {
+  state.importSeq += 1;
+  $('#import-text').value = '';
+  const fileInput = $('#import-file');
+  if (fileInput) fileInput.value = '';
+  $('#import-file-name').textContent = '';
+  state.importPreview = null;
+  state.importError = '';
+  state.importTarget = 'pins';
+  state.importLayerName = '';
+  state.importLayerDesc = '';
+  renderImportPreview();
 }
 
 // ---------------------------------------------------------------- network
@@ -431,43 +887,92 @@ async function runDoctor() {
   }
 }
 
+async function refreshBaseline(button) {
+  const btn = button || $('#btn-refresh');
+  if (btn) btn.disabled = true;
+  try {
+    const result = await api('/api/refresh', { method: 'POST', body: {} });
+    toast(result.ok ? 'Baseline refreshed' : 'Refresh failed \u2014 see traffic log', !result.ok);
+    await refreshStatus();
+    if (result.ok) await loadFlags();
+    return result.ok;
+  } catch (err) {
+    toast(err.message, true);
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 // ---------------------------------------------------------------- events
 function bindEvents() {
   $$('.tab').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
-
-  $('#btn-start').addEventListener('click', async () => {
-    const btn = $('#btn-start');
-    btn.disabled = true;
-    try {
-      await api('/api/capture/start', { method: 'POST', body: {} });
-      toast('Capture started');
-      await refreshStatus();
-    } catch (err) {
-      toast(err.message, true);
-      btn.disabled = false;
+  document.addEventListener('click', (ev) => {
+    const nav = ev.target.closest('[data-goto]');
+    if (nav) {
+      ev.preventDefault();
+      switchTab(nav.dataset.goto);
     }
   });
 
-  $('#btn-stop').addEventListener('click', async () => {
-    $('#btn-stop').disabled = true;
-    try {
-      await api('/api/capture/stop', { method: 'POST', body: {} });
-      toast('Capture stopped');
-      await refreshStatus();
-    } catch (err) {
-      toast(err.message, true);
-      await refreshStatus();
+  $('#btn-start').addEventListener('click', () => startCapture($('#btn-start')));
+  $('#btn-stop').addEventListener('click', () => stopCapture($('#btn-stop')));
+  $('#setup-start').addEventListener('click', () => startCapture($('#setup-start')));
+  $('#setup-refresh').addEventListener('click', () => refreshBaseline($('#setup-refresh')));
+
+  const loadFlagsDebounced = debounce(() => {
+    state.page = 1;
+    loadFlags();
+  }, 160);
+  const suggestDebounced = debounce(fetchCatalogSuggestions, 110);
+
+  $('#flag-search').addEventListener('input', () => {
+    state.query = $('#flag-search').value;
+    loadFlagsDebounced();
+    suggestDebounced();
+  });
+  $('#flag-search').addEventListener('focus', () => {
+    if (state.query.trim()) fetchCatalogSuggestions();
+  });
+  $('#flag-search').addEventListener('keydown', (ev) => {
+    const pop = $('#search-pop');
+    const open = pop && !pop.classList.contains('hidden');
+    if (ev.key === 'ArrowDown' && open) {
+      ev.preventDefault();
+      highlightSuggestion(1);
+    } else if (ev.key === 'ArrowUp' && open) {
+      ev.preventDefault();
+      highlightSuggestion(-1);
+    } else if (ev.key === 'Enter' && open) {
+      if (state.suggestions.length) {
+        ev.preventDefault();
+        chooseSuggestion(state.suggestIndex >= 0 ? state.suggestIndex : 0);
+      }
+    } else if (ev.key === 'Escape') {
+      closeSearchPop();
     }
   });
+  $('#search-pop').addEventListener('click', async (ev) => {
+    if (ev.target.closest('[data-sp-refresh]')) {
+      ev.preventDefault();
+      if (await refreshBaseline(ev.target.closest('[data-sp-refresh]'))) fetchCatalogSuggestions();
+      return;
+    }
+    const item = ev.target.closest('.sp-item');
+    if (item) chooseSuggestion(Number(item.dataset.idx));
+  });
+  document.addEventListener('click', (ev) => {
+    if (!ev.target.closest('#search-wrap')) closeSearchPop();
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== '/' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const tag = (ev.target && ev.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (ev.target && ev.target.isContentEditable)) return;
+    ev.preventDefault();
+    if (state.tab !== 'flags') switchTab('flags');
+    $('#flag-search').focus();
+  });
 
-  $('#flag-search').addEventListener(
-    'input',
-    debounce(() => {
-      state.query = $('#flag-search').value;
-      state.page = 1;
-      loadFlags();
-    }, 160)
-  );
   $('#flag-filter').addEventListener('change', () => {
     state.filter = $('#flag-filter').value;
     state.page = 1;
@@ -480,6 +985,7 @@ function bindEvents() {
     state.selected = null;
     renderEditor();
     loadFlags();
+    if (state.query.trim()) fetchCatalogSuggestions();
   });
   $('#page-prev').addEventListener('click', () => {
     if (state.page > 1) {
@@ -507,7 +1013,24 @@ function bindEvents() {
     }
   });
 
-  $('#flag-rows').addEventListener('click', (ev) => {
+  $('#flag-rows').addEventListener('click', async (ev) => {
+    const actionBtn = ev.target.closest('[data-action]');
+    if (actionBtn) {
+      const action = actionBtn.dataset.action;
+      if (action === 'start-capture') await startCapture(actionBtn);
+      else if (action === 'refresh-baseline') await refreshBaseline(actionBtn);
+      else if (action === 'focus-search') $('#flag-search').focus();
+      else if (action === 'clear-filters') {
+        state.query = '';
+        state.filter = 'all';
+        state.page = 1;
+        $('#flag-search').value = '';
+        $('#flag-filter').value = 'all';
+        closeSearchPop();
+        await loadFlags();
+      }
+      return;
+    }
     const row = ev.target.closest('tr[data-name]');
     if (row) openFlag(row.dataset.name);
   });
@@ -535,6 +1058,14 @@ function bindEvents() {
   });
 
   $('#layer-list').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-layer-focus]')) {
+      const nameInput = $('#new-layer-name');
+      if (nameInput) {
+        nameInput.focus();
+        nameInput.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
     const btn = ev.target.closest('button[data-act]');
     if (!btn) return;
     const layerEl = btn.closest('.layer');
@@ -575,19 +1106,71 @@ function bindEvents() {
     }
   });
 
-  $('#btn-refresh').addEventListener('click', async () => {
-    const btn = $('#btn-refresh');
-    btn.disabled = true;
-    try {
-      const result = await api('/api/refresh', { method: 'POST', body: {} });
-      toast(result.ok ? 'Baseline refreshed' : 'Refresh failed — see traffic log', !result.ok);
-      await refreshStatus();
-    } catch (err) {
-      toast(err.message, true);
-    } finally {
-      btn.disabled = false;
+  // import tab
+  const previewDebounced = debounce(previewImport, 200);
+  $('#import-text').addEventListener('input', previewDebounced);
+  $('#import-example').addEventListener('click', () => {
+    $('#import-text').value = IMPORT_EXAMPLE;
+    $('#import-file-name').textContent = 'example';
+    state.importTarget = 'pins';
+    const fileInput = $('#import-file');
+    if (fileInput) fileInput.value = '';
+    previewImport();
+    $('#import-text').focus();
+  });
+  $('#import-clear').addEventListener('click', clearImport);
+  $('#import-file').addEventListener('change', (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (file) loadImportFile(file);
+  });
+  const pasteCard = $('#paste-card');
+  const stopDropEvent = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
+  pasteCard.addEventListener('dragenter', (ev) => {
+    stopDropEvent(ev);
+    pasteCard.classList.add('dragover');
+  });
+  pasteCard.addEventListener('dragover', (ev) => {
+    stopDropEvent(ev);
+    pasteCard.classList.add('dragover');
+  });
+  pasteCard.addEventListener('dragleave', (ev) => {
+    if (ev.target === pasteCard) pasteCard.classList.remove('dragover');
+  });
+  pasteCard.addEventListener('drop', (ev) => {
+    stopDropEvent(ev);
+    pasteCard.classList.remove('dragover');
+    const file = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+    if (file) {
+      loadImportFile(file);
+      return;
+    }
+    const text = ev.dataTransfer ? ev.dataTransfer.getData('text/plain') : '';
+    if (text) {
+      $('#import-text').value = text;
+      state.importTarget = 'pins';
+      previewImport();
     }
   });
+  $('#import-preview').addEventListener('click', (ev) => {
+    if (ev.target.closest('#import-run')) runImport();
+  });
+  $('#import-preview').addEventListener('change', (ev) => {
+    if (ev.target && ev.target.name === 'import-target') {
+      state.importTarget = ev.target.value;
+      const fields = $('#import-layer-fields');
+      if (fields) fields.classList.toggle('hidden', state.importTarget !== 'layer');
+      if (state.importTarget === 'layer' && $('#import-layer-name')) $('#import-layer-name').focus();
+    }
+  });
+  $('#import-preview').addEventListener('input', (ev) => {
+    if (ev.target && ev.target.id === 'import-layer-name') state.importLayerName = ev.target.value;
+    if (ev.target && ev.target.id === 'import-layer-desc') state.importLayerDesc = ev.target.value;
+  });
+
+  $('#btn-refresh').addEventListener('click', () => refreshBaseline($('#btn-refresh')));
   $('#btn-trust').addEventListener('click', async () => {
     try {
       const data = await api('/api/trust', { method: 'POST', body: {} });
@@ -620,6 +1203,7 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  renderImportPreview();
   await refreshStatus();
   await loadFlags();
   setInterval(refreshStatus, 2000);

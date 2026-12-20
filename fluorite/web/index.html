@@ -9,47 +9,113 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">
-    <svg class="mark" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <path d="M12 2 20 8.5 17 21H7L4 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-      <path d="M12 2v19M4 8.5h16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
-    </svg>
-    <span class="word">fluorite</span>
-    <span class="ver" id="version"></span>
-  </div>
-  <div class="top-right">
-    <span class="dot" id="status-dot"></span>
-    <span class="status-text" id="status-text">connecting</span>
-    <button class="btn primary" id="btn-start" type="button">Start</button>
-    <button class="btn" id="btn-stop" type="button">Stop</button>
+  <div class="top-inner">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <path d="M12 2 20 8.5 17 21H7L4 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M12 2v19M4 8.5h16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
+      </svg>
+      <span class="word">fluorite</span>
+      <span class="ver" id="version"></span>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+      <button class="tab active" data-tab="flags" type="button" role="tab">Flags</button>
+      <button class="tab" data-tab="layers" type="button" role="tab">Layers</button>
+      <button class="tab" data-tab="import" type="button" role="tab">Import</button>
+      <button class="tab" data-tab="network" type="button" role="tab">Network</button>
+      <button class="tab" data-tab="doctor" type="button" role="tab">Doctor</button>
+    </nav>
+
+    <div class="top-right">
+      <span class="status-pill" id="status-pill">
+        <span class="dot" id="status-dot"></span>
+        <span class="status-text" id="status-text">connecting</span>
+      </span>
+      <button class="btn primary" id="btn-start" type="button">Start</button>
+      <button class="btn" id="btn-stop" type="button">Stop</button>
+    </div>
   </div>
 </header>
-
-<nav class="tabs" role="tablist">
-  <button class="tab active" data-tab="flags" type="button">Flags</button>
-  <button class="tab" data-tab="layers" type="button">Layers</button>
-  <button class="tab" data-tab="network" type="button">Network</button>
-  <button class="tab" data-tab="doctor" type="button">Doctor</button>
-</nav>
 
 <main>
   <!-- Flags -->
   <section class="panel active" id="tab-flags">
-    <div class="toolbar">
-      <input id="flag-search" class="input search" type="search" placeholder="search flags or values" autocomplete="off" spellcheck="false">
-      <select id="flag-filter" class="input">
-        <option value="all">all flags</option>
-        <option value="modified">changed</option>
-        <option value="pinned">pinned</option>
-        <option value="layered">from layers</option>
-        <option value="disabled">disabled pins</option>
-        <option value="deleted">removed</option>
-      </select>
-      <select id="flag-channel" class="input"></select>
-      <span class="spacer"></span>
-      <span class="muted small" id="flag-count"></span>
-      <button class="btn" id="btn-clear-pins" type="button" title="Remove all pinned flags">Clear pins</button>
+    <div class="page-head">
+      <div>
+        <h1>Flags</h1>
+        <p class="sub">Search every available flag, pin an override, or remove one from the payload.</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn" type="button" data-goto="import">Paste / upload flags</button>
+        <button class="btn" type="button" data-goto="layers">Manage layers</button>
+      </div>
     </div>
+
+    <div class="overview" id="flag-overview" aria-label="Stack overview">
+      <div class="ov-item">
+        <span class="ov-k">Capture</span>
+        <strong class="ov-v" id="ov-capture">checking</strong>
+        <span class="ov-s" id="ov-capture-sub">relay state</span>
+      </div>
+      <div class="ov-item">
+        <span class="ov-k">Live baseline</span>
+        <strong class="ov-v" id="ov-baseline">0 flags</strong>
+        <span class="ov-s" id="ov-baseline-sub">not loaded yet</span>
+      </div>
+      <div class="ov-item">
+        <span class="ov-k">Pins</span>
+        <strong class="ov-v" id="ov-pins">0</strong>
+        <span class="ov-s" id="ov-pins-sub">single-flag edits</span>
+      </div>
+      <div class="ov-item">
+        <span class="ov-k">Layers</span>
+        <strong class="ov-v" id="ov-layers">0</strong>
+        <span class="ov-s" id="ov-layers-sub">named bundles</span>
+      </div>
+      <div class="ov-item">
+        <span class="ov-k">Removed</span>
+        <strong class="ov-v" id="ov-removed">0</strong>
+        <span class="ov-s" id="ov-removed-sub">left out of payload</span>
+      </div>
+    </div>
+
+    <div class="setup-banner" id="setup-banner">
+      <div class="setup-copy">
+        <strong id="setup-title">Load the live flag catalog</strong>
+        <span id="setup-text">Start capture to fetch Roblox's current settings list, or paste a flag list and start right away.</span>
+      </div>
+      <div class="setup-actions">
+        <button class="btn primary small" id="setup-start" type="button">Start capture</button>
+        <button class="btn small" id="setup-refresh" type="button">Refresh baseline</button>
+        <button class="btn small" type="button" data-goto="import">Paste flags</button>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="search-wrap" id="search-wrap">
+        <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="m15.5 15.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <input id="flag-search" class="input search" type="search" placeholder="Search all available flags or values" autocomplete="off" spellcheck="false" aria-label="Search flags">
+        <kbd class="search-key">/</kbd>
+        <div class="search-pop hidden" id="search-pop" role="listbox"></div>
+      </div>
+      <select id="flag-filter" class="input" aria-label="Filter flags">
+        <option value="all">All flags</option>
+        <option value="modified">Changed only</option>
+        <option value="pinned">Pinned</option>
+        <option value="layered">From layers</option>
+        <option value="disabled">Disabled pins</option>
+        <option value="deleted">Removed</option>
+      </select>
+      <select id="flag-channel" class="input" aria-label="Settings channel"></select>
+      <span class="spacer"></span>
+      <span class="muted small count-label" id="flag-count"></span>
+      <button class="btn" id="btn-clear-pins" type="button" title="Remove all pinned flags and removals">Clear pins</button>
+    </div>
+
     <div class="split">
       <div class="table-wrap">
         <table class="flags">
@@ -59,54 +125,119 @@
           <tbody id="flag-rows"></tbody>
         </table>
         <div class="pager">
-          <button class="btn small" id="page-prev" type="button">Prev</button>
+          <button class="btn small" id="page-prev" type="button">Previous</button>
           <span class="muted small" id="page-label"></span>
           <button class="btn small" id="page-next" type="button">Next</button>
         </div>
       </div>
       <aside class="editor" id="editor">
-        <div class="editor-empty muted small">Select a flag to edit it.</div>
+        <div class="editor-empty">
+          <div class="empty-mark">◇</div>
+          <div class="empty-title">No flag selected</div>
+          <div class="muted small">Pick a row or search the catalog to pin a value.</div>
+        </div>
       </aside>
     </div>
   </section>
 
   <!-- Layers -->
   <section class="panel" id="tab-layers">
-    <div class="note">
-      Layers are bundles of flags that apply in order from top to bottom — later layers win.
-      Pins from the Flags tab always override layers. From the bottom of the list upward, each layer overrides the one above it.
-      Everything is served live, so changes reach Roblox on its next settings refresh.
+    <div class="page-head">
+      <div>
+        <h1>Layers</h1>
+        <p class="sub">Named bundles that apply in order. Later layers win; pins always override layers.</p>
+      </div>
     </div>
-    <div class="layers-layout">
+
+    <div class="layers-grid">
       <div>
         <div class="section-head">
-          <h2>Stack</h2>
-          <span class="muted small">top = applied first, bottom = highest layer priority</span>
+          <h2>Stack order</h2>
+          <span class="muted small">top applies first · bottom has highest priority</span>
         </div>
         <div id="layer-list" class="layer-list"></div>
-        <div class="section-head" style="margin-top:22px">
+      </div>
+
+      <div class="layer-form-wrap">
+        <div class="section-head">
           <h2>New layer</h2>
         </div>
-        <form id="layer-create" class="layer-form">
+        <form id="layer-create" class="layer-form card">
+          <label class="field-label" for="new-layer-name">Name</label>
+          <input class="input" id="new-layer-name" placeholder="e.g. fps, lighting, ui" maxlength="80" required>
+          <label class="field-label" for="new-layer-desc">Description <span class="muted">optional</span></label>
+          <input class="input" id="new-layer-desc" placeholder="what this bundle is for" maxlength="500">
+          <label class="field-label" for="new-layer-text">Flags</label>
+          <textarea class="input mono" id="new-layer-text" rows="8" spellcheck="false" placeholder="FFlagSomething = True&#10;DFIntSomeNumber = 240&#10;# lines starting with # are ignored"></textarea>
           <div class="row">
-            <input class="input" id="new-layer-name" placeholder="name, e.g. fps" maxlength="80" required>
-            <input class="input grow" id="new-layer-desc" placeholder="description (optional)" maxlength="500">
+            <label class="check small"><input type="checkbox" id="new-layer-from-pins"> Start with my current pins</label>
           </div>
-          <textarea class="input mono" id="new-layer-text" rows="5" spellcheck="false" placeholder="FFlagSomething = True&#10;DFIntSomeNumber = 240&#10;# lines starting with # are ignored"></textarea>
-          <div class="row">
-            <label class="check small"><input type="checkbox" id="new-layer-from-pins"> copy my current pins into this layer</label>
-            <span class="spacer"></span>
-            <button class="btn primary" type="submit">Create layer</button>
-          </div>
+          <button class="btn primary" type="submit">Create layer</button>
         </form>
       </div>
     </div>
   </section>
 
+  <!-- Import -->
+  <section class="panel" id="tab-import">
+    <div class="page-head">
+      <div>
+        <h1>Paste or upload</h1>
+        <p class="sub">Bring in a Fluorite export, a JSON flag map, or plain text lines.</p>
+      </div>
+    </div>
+
+    <div class="import-grid">
+      <div class="card paste-card" id="paste-card">
+        <div class="card-head">
+          <h2>Source</h2>
+          <span class="muted small">JSON or TXT</span>
+        </div>
+        <textarea id="import-text" class="input mono paste-area" spellcheck="false" placeholder="Paste here, for example:&#10;&#10;FFlagExample = True&#10;FIntExample = 240&#10;&#10;or a JSON flag map / Fluorite export&#10;{ &quot;FFlagExample&quot;: true }&#10;&#10;You can also drop a .json or .txt file here."></textarea>
+        <div class="paste-foot">
+          <label class="btn file-btn">
+            Choose file
+            <input id="import-file" type="file" accept=".json,.txt,application/json,text/plain">
+          </label>
+          <button class="btn" id="import-example" type="button">Load example</button>
+          <button class="btn" id="import-clear" type="button">Clear</button>
+          <span class="spacer"></span>
+          <span class="muted small" id="import-file-name"></span>
+        </div>
+      </div>
+
+      <div class="card import-side">
+        <div class="card-head">
+          <h2>Preview</h2>
+          <span class="muted small" id="import-kind"></span>
+        </div>
+        <div id="import-preview" class="import-preview">
+          <div class="import-empty">
+            <div class="empty-mark">◇</div>
+            <div class="empty-title">Nothing pasted yet</div>
+            <div class="muted small">Paste flags or choose a file and a preview will appear here.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="note import-note">
+      Text accepts <code>Name = Value</code> or <code>Name Value</code> per line. JSON accepts a flat flag map,
+      <code>applicationSettings</code>, a <code>flags</code> wrapper, or a full Fluorite export with pins and layers.
+      Flag maps can be added as pins or saved as a new layer.
+    </div>
+  </section>
+
   <!-- Network -->
   <section class="panel" id="tab-network">
+    <div class="page-head">
+      <div>
+        <h1>Network</h1>
+        <p class="sub">See how the relay is handling traffic and keep the baseline fresh.</p>
+      </div>
+    </div>
     <div class="stats" id="net-stats"></div>
-    <div class="toolbar" style="margin-top:14px">
+    <div class="toolbar" style="margin-top:16px">
       <button class="btn" id="btn-refresh" type="button">Refresh baseline</button>
       <button class="btn" id="btn-trust" type="button">Patch Roblox trust</button>
       <button class="btn" id="btn-selftest" type="button">Run self-test</button>
@@ -114,15 +245,21 @@
       <span class="muted small" id="net-upstream"></span>
     </div>
     <div id="selftest-result" class="result-list hidden"></div>
-    <div class="section-head">
+    <div class="section-head log-head">
       <h2>Traffic log</h2>
-      <label class="check small"><input type="checkbox" id="log-follow" checked> follow</label>
+      <label class="check small"><input type="checkbox" id="log-follow" checked> Follow latest</label>
     </div>
     <pre class="log" id="log"></pre>
   </section>
 
   <!-- Doctor -->
   <section class="panel" id="tab-doctor">
+    <div class="page-head">
+      <div>
+        <h1>Doctor</h1>
+        <p class="sub">Check the relay, certificates, hosts entry and Roblox installs.</p>
+      </div>
+    </div>
     <div class="toolbar">
       <button class="btn primary" id="btn-doctor" type="button">Run checks</button>
       <span class="spacer"></span>
@@ -132,7 +269,7 @@
   </section>
 </main>
 
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
 </body>
 </html>

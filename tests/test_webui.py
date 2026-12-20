@@ -281,6 +281,61 @@ def test_import_export_and_trust_endpoints(web, monkeypatch):
     assert status == 200 and data["ok"] in (True, False)
 
 
+def test_catalog_search_and_paste_import_endpoints(web):
+    _, service, port = web
+    status, data, _ = call(port, "GET", "/api/fflags?query=example&limit=2")
+    assert status == 200
+    assert data["catalog"] == 3 and data["total"] == 3
+    assert {i["name"] for i in data["items"]} == {"FFlagExample", "FIntExample"}
+
+    status, preview, _ = call(
+        port, "POST", "/api/import/preview", {"text": "FFlagPasted = True\nFIntPasted 12"}
+    )
+    assert status == 200 and preview["kind"] == "flags" and preview["count"] == 2
+    status, result, _ = call(
+        port,
+        "POST",
+        "/api/import/paste",
+        {"text": "FFlagPasted = True\nFIntPasted 12", "target": "pins"},
+    )
+    assert status == 200 and result["kind"] == "flags" and result["imported"] == 2
+    assert service.store.effective()["FFlagPasted"] == "True"
+    assert service.store.effective()["FIntPasted"] == "12"
+
+    text = '{"applicationSettings": {"FFlagJsonPasted": false, "FIntJsonPasted": 9}}'
+    status, preview, _ = call(port, "POST", "/api/import/preview", {"text": text})
+    assert status == 200 and preview["format"] == "json" and preview["count"] == 2
+    status, result, _ = call(
+        port,
+        "POST",
+        "/api/import/paste",
+        {"text": text, "target": "layer", "layer_name": "pasted", "layer_description": "json"},
+    )
+    assert status == 200 and result["target"] == "layer"
+    assert result["layer"]["name"] == "pasted" and result["layer"]["count"] == 2
+    assert service.store.effective()["FFlagJsonPasted"] == "False"
+
+    stack = {
+        "format": "fluorite",
+        "pins": {"FFlagStackPinned": {"value": "False", "enabled": True}},
+        "layers": [{"name": "stacklayer", "flags": {"FIntStack": "5"}}],
+        "deleted": ["FStringExample"],
+    }
+    status, preview, _ = call(port, "POST", "/api/import/preview", {"text": json.dumps(stack)})
+    assert status == 200 and preview["kind"] == "stack" and preview["layers"] == 1
+    status, result, _ = call(
+        port, "POST", "/api/import/paste", {"text": json.dumps(stack), "replace": True}
+    )
+    assert status == 200 and result["kind"] == "stack" and result["imported_layers"] == 1
+    assert service.store.flag_detail("FFlagStackPinned")["value"] == "False"
+    assert service.store.flag_detail("FStringExample")["deleted"] is True
+
+    status, err, _ = call(port, "POST", "/api/import/paste", {"text": "{bad json"})
+    assert status == 400 and "invalid JSON" in err["error"]
+    status, err, _ = call(port, "POST", "/api/import/preview", {"text": 5})
+    assert status == 400
+
+
 def test_origin_and_content_type_guards(web):
     _, service, port = web
     # Wrong content type.

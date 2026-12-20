@@ -10,7 +10,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .channels import DEFAULT_CHANNEL
-from .store import FlagError, parse_layer_text
+from .store import (
+    FlagError,
+    inspect_import_text,
+    parse_import_text,
+    parse_layer_text,
+)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_BODY = 2 * 1024 * 1024
@@ -282,6 +287,12 @@ class _Handler(BaseHTTPRequestHandler):
                 ),
             )
             return
+        if path == "/api/fflags":
+            key = (query.get("channel") or [DEFAULT_CHANNEL])[0]
+            text = (query.get("query") or [""])[0]
+            limit = int((query.get("limit") or ["12"])[0] or 12)
+            self._json(200, service.store.search_catalog(key=key, query=text, limit=limit))
+            return
         match = re.fullmatch(r"/api/flags/([^/]+)", path)
         if match:
             name = unquote(match.group(1))
@@ -340,6 +351,32 @@ class _Handler(BaseHTTPRequestHandler):
             data = body.get("data") if isinstance(body.get("data"), dict) else body
             merge = bool(body.get("merge", True))
             self._json(200, service.store.import_payload(data, merge=merge))
+            return
+        if path == "/api/import/preview" and method == "POST":
+            text = body.get("text")
+            if not isinstance(text, str):
+                raise ValueError("'text' must be a string")
+            self._json(200, inspect_import_text(text))
+            return
+        if path == "/api/import/paste" and method == "POST":
+            text = body.get("text")
+            if not isinstance(text, str):
+                raise ValueError("'text' must be a string")
+            parsed = parse_import_text(text)
+            if parsed["kind"] == "stack":
+                result = service.store.import_payload(
+                    parsed["payload"], merge=not bool(body.get("replace", False))
+                )
+                self._json(200, {"kind": "stack", **result})
+                return
+            target = str(body.get("target") or "pins")
+            result = service.store.import_flags(
+                parsed["flags"],
+                target=target,
+                layer_name=str(body.get("layer_name") or ""),
+                layer_description=str(body.get("layer_description") or ""),
+            )
+            self._json(200, {"kind": "flags", **result})
             return
         if path == "/api/flags/clear" and method == "POST":
             service.store.clear_pins()

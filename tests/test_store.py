@@ -11,8 +11,11 @@ from fluorite.store import (
     FlagStore,
     flag_type,
     format_layer_text,
+    inspect_import_text,
     normalize_name,
     normalize_value,
+    parse_flag_text,
+    parse_import_text,
     parse_layer_text,
 )
 
@@ -403,6 +406,96 @@ def test_corrupt_state_and_baseline_are_tolerated(tmp_path, config, log):
     assert s.pins == {} and s.layers == []
     assert s.baseline_meta()["loaded"] is False
     assert s.effective() == {"DFIntSecondsBetweenDynamicVariableReloading": "1"}
+
+
+def test_pasted_flag_text_and_json_import(tmp_path, config, log, store):
+    text = parse_flag_text(
+        "# comment\n// other\n; semi\nFFlagA = True\nFIntB 12\nFStringC = hello world\n"
+    )
+    assert text == {"FFlagA": "True", "FIntB": "12", "FStringC": "hello world"}
+    with pytest.raises(FlagError):
+        parse_flag_text("FFlagOnlyName")
+    with pytest.raises(FlagError):
+        parse_flag_text("FIntBad = nope")
+
+    flat = parse_import_text('{"FFlagJson": false, "FIntJson": 7, "ignored": [1, 2]}')
+    assert flat["kind"] == "flags" and flat["format"] == "json"
+    assert flat["flags"] == {"FFlagJson": "False", "FIntJson": "7"}
+    wrapped = parse_import_text('{"applicationSettings": {"FFlagWrapped": true}}')
+    assert wrapped["flags"] == {"FFlagWrapped": "True"}
+    flags_wrapped = parse_import_text('{"flags": {"FStringWrapped": "hi"}}')
+    assert flags_wrapped["flags"] == {"FStringWrapped": "hi"}
+    stack = parse_import_text('{"pins": {"FFlagPinned": {"value": "True"}}, "layers": []}')
+    assert stack["kind"] == "stack"
+    with pytest.raises(FlagError):
+        parse_import_text("[1, 2]")
+    with pytest.raises(FlagError):
+        parse_import_text("{not json")
+    with pytest.raises(FlagError):
+        parse_import_text("   ")
+    with pytest.raises(FlagError):
+        parse_import_text('{"pins": []}')
+
+    preview = inspect_import_text("FFlagOne = True\nFFlagTwo = False")
+    assert preview["kind"] == "flags" and preview["count"] == 2
+    assert preview["sample"][0] == {"name": "FFlagOne", "value": "True"}
+    stack_preview = inspect_import_text(
+        json.dumps(
+            {
+                "pins": {"FFlagA": "True"},
+                "layers": [{"name": "fps", "flags": {"FIntA": "240"}}],
+                "deleted": ["FFlagGone"],
+            }
+        )
+    )
+    assert stack_preview["kind"] == "stack"
+    assert stack_preview["pins"] == 1 and stack_preview["layers"] == 1
+    assert stack_preview["layer_names"] == ["fps"] and stack_preview["deleted"] == 1
+
+    summary = store.import_flags({"FFlagNew": True, "DFIntSecondsBetweenDynamicVariableReloading": 5})
+    assert summary["target"] == "pins" and summary["imported"] == 1 and summary["skipped"] == 1
+    assert store.flag_detail("FFlagNew")["value"] == "True"
+    with pytest.raises(FlagError):
+        store.import_flags({"FFlagX": "True"}, target="bogus")
+    with pytest.raises(FlagError):
+        store.import_flags({}, target="pins")
+    layer_summary = store.import_flags(
+        {"FIntExample": 120, "FFlagLayerOnly": False},
+        target="layer",
+        layer_name="pasted layer",
+        layer_description="from paste",
+    )
+    assert layer_summary["layer"]["name"] == "pasted layer"
+    assert layer_summary["layer"]["flags"] == {"FIntExample": "120", "FFlagLayerOnly": "False"}
+    assert store.effective()["FIntExample"] == "120"
+
+
+def test_catalog_search_ranks_names_and_returns_counts(tmp_path, config, log):
+    s = FlagStore(tmp_path / "catalog", config, log)
+    s.set_baseline(
+        "PCDesktopClient",
+        {
+            "FFlagLighting": "True",
+            "FFlagLightingQuality": "False",
+            "DFFlagMoreLighting": "True",
+            "FFlagOther": "True",
+        },
+    )
+    all_flags = s.list_flags()
+    assert all_flags["catalog"] == 4
+    result = s.search_catalog(query="light")
+    assert result["catalog"] == 4 and result["total"] == 3
+    names = [item["name"] for item in result["items"]]
+    assert names[0].startswith("FFlagLighting")
+    assert set(names) == {"FFlagLighting", "FFlagLightingQuality", "DFFlagMoreLighting"}
+    exact = s.search_catalog(query="FFlagLighting")
+    assert exact["items"][0]["name"] == "FFlagLighting" and exact["total"] == 2
+    limited = s.search_catalog(query="Flag", limit=2)
+    assert len(limited["items"]) == 2 and limited["total"] == 4
+    empty = s.search_catalog(query="   ")
+    assert empty["catalog"] == 4 and empty["items"] == [] and empty["total"] == 0
+    missing = s.search_catalog(query="zzz")
+    assert missing["total"] == 0 and missing["items"] == []
 
 
 def test_baseline_freshness_and_payload_cache_invalidation(store):

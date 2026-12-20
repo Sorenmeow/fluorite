@@ -30,7 +30,7 @@ The dynamic-reload flag `DFIntSecondsBetweenDynamicVariableReloading` is forced
 to `1` while `auto_dynamic_reload` is enabled (default), so the client picks up
 changes quickly. A pin on that exact flag is rejected while auto reload is on.
 
-## The stack (what makes Fluorite a bit different)
+## The flag stack
 
 Instead of a flat override table, changes are a layered stack evaluated in
 this order, later stages winning:
@@ -55,6 +55,12 @@ live baseline
 The whole stack is saved in `state.json`. It can be exported and imported as
 JSON, either merging (duplicate layer names get a ` (2)` suffix) or replacing
 the stack.
+
+Flags can also be pasted or uploaded in the dashboard. Plain text accepts one
+`NAME = VALUE` or `NAME VALUE` per line (comments start with `#`, `//` or `;`).
+JSON can be a flat flag map, a `flags` or `applicationSettings` wrapper, or a
+full Fluorite stack export. Flag maps can be applied as pins or saved as a new
+layer; invalid entries are skipped and reported in the preview.
 
 ## Requirements
 
@@ -138,13 +144,23 @@ Hosts mode also works on Linux as root (`sudo fluorite run`) when you can edit
 A single page at <http://127.0.0.1:8787> in a plain paper-and-ink style, no
 build step or framework:
 
-- **Flags** - search the active channel, filter by all / modified / pinned /
-  layered / disabled / deleted, pin or remove a flag, jump to a flag's detail.
+- **Flags** - live overview of capture, baseline, pins, layers and removals;
+  search the full available flag catalog with ranked suggestions, filter by
+  all / changed / pinned / layered / disabled / removed, pin or remove a flag,
+  and jump to a flag's detail. Typing a valid flag name that is not in the
+  catalog offers to pin it as a custom flag.
 - **Layers** - create, edit, reorder, toggle and delete layers; shows the
   effective order.
+- **Import** - paste or upload `.json` and `.txt` flag data, drop a file onto
+  the box, preview the detected format and flag count, then add to pins or a
+  new layer (or merge/replace a full stack export).
 - **Network** - start/stop capture, switch hosts/proxy mode, refresh the
-  baseline, run trust patching, view traffic counters.
-- **Doctor** - runs the same checks as `fluorite doctor`, plus a link to logs.
+  baseline, run trust patching, view traffic counters and the traffic log.
+- **Doctor** - runs the same checks as `fluorite doctor`, plus self-test.
+
+The default data folder starts with an empty stack, so the Flags tab shows a
+short setup banner and quick actions (start capture, refresh baseline, paste
+flags) until the first live baseline is fetched.
 
 The JSON API is local-only: it requires a valid `Host` header and the
 `X-Fluorite: 1` header on every request; writes must be `application/json`
@@ -230,26 +246,13 @@ pip install -e ".[dev]"
 pytest
 ```
 
-91 tests cover HTTP/1.1 parsing, the stack store and validation, hosts block
-management, certificate generation, Roblox bundle patching, upstream fetch
-and retry logic, TLS interception end-to-end (including keep-alive, HEAD,
+94 tests cover HTTP/1.1 parsing, the stack store and validation, paste/JSON
+import parsing, full-catalog search ranking, hosts block management,
+certificate generation, Roblox bundle patching, upstream fetch and retry
+logic, TLS interception end-to-end (including keep-alive, HEAD,
 `Expect: 100-continue`, chunked bodies, CONNECT tunnels and 502 handling), the
-service lifecycle/doctor/selftest and the dashboard API.
-
-## How it compares
-
-| | Fluorite | Diversion | Roblox Fastflag Manager (FFM) |
-| --- | --- | --- | --- |
-| Mechanism | local TLS relay for settings endpoints | local proxy with a fixed snapshot/config | memory offsets / injection |
-| Needs updates when Roblox patches offsets | no | no | yes |
-| Settings baseline | fetched live and merged per request | static snapshot shipped with the tool | not applicable |
-| Organization | layered stack: pins > ordered layers > removals | presets with overrides | override list |
-| Privileges (hosts mode) | admin/root, or proxy mode without | admin for hosts/cert install | admin/memory write |
-| UI | small dependency-free dashboard | web UI | desktop GUI |
-
-It shares the general proxy-interception idea with Diversion and other
-community tools, but is an independent implementation with its own code,
-certificate handling, stack model and interface.
+service lifecycle/doctor/selftest and the dashboard API including preview and
+paste-import endpoints.
 
 ## Notes
 
